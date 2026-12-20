@@ -27,8 +27,8 @@
         <div class="topbar-right">
           <span class="pill online" id="pill-network">● ONLINE</span>
           <span class="pill gold" id="pill-plan-tier">FREE TIER</span>
-          <button id="btn-app-update" class="btn sm" type="button" title="Check for Innertainment Media app updates">v1.0.0 · ↻ Updates</button>
-          <button id="btn-top-billing" class="btn sm gold" type="button">💳 Membership &amp; Billing</button>
+          <button id="btn-app-update" class="btn sm" type="button" title="Check for Innertainment Media app updates">v1.1.0 · ↻ Updates</button>
+          <button id="btn-top-billing" class="btn sm cyan" type="button">👤 Sign In / Account</button>
         </div>
       </header>
 
@@ -226,28 +226,107 @@
             <button class="btn sm" id="btn-open-web-account" type="button">Open innertainment.media/account ↗</button>
           </div>
 
-          <!-- Profile & Local Access Sync -->
-          <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between;">
-            <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;">
-              <div>
-                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Viewer Display Name</div>
-                <input id="prof-name" class="input-sm" style="width:200px;" placeholder="Your name" />
+          <!-- NATIVE FIREBASE AUTHENTICATION & ACCOUNT DETAILS -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-bottom:20px;">
+            <!-- SIGNED-OUT: SIGN IN / CREATE ACCOUNT -->
+            <div id="desk-auth-card" style="background:var(--surface);border:1px solid var(--border-strong);border-radius:16px;padding:20px;">
+              <div style="display:flex;gap:8px;margin-bottom:14px;">
+                <button id="da-tab-signin" class="tab-btn active" type="button" style="flex:1;">Sign In</button>
+                <button id="da-tab-signup" class="tab-btn" type="button" style="flex:1;">Create Free Account</button>
               </div>
-              <div>
-                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Member Email</div>
-                <input id="prof-email" class="input-sm" type="email" style="width:230px;" placeholder="you@example.com" />
+              <form id="desk-auth-form">
+                <div id="da-name-wrap" style="display:none;margin-bottom:10px;">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Full Name</div>
+                  <input id="da-name" class="input-sm" style="width:100%;" placeholder="Your display name" />
+                </div>
+                <div style="margin-bottom:10px;">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Email Address</div>
+                  <input id="da-email" class="input-sm" type="email" required style="width:100%;" placeholder="you@example.com" />
+                </div>
+                <div style="margin-bottom:10px;">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Password</div>
+                  <input id="da-password" class="input-sm" type="password" required minlength="6" style="width:100%;" placeholder="At least 6 characters" />
+                </div>
+                <div id="da-error" style="display:none;color:var(--red);font-size:12px;margin-bottom:10px;"></div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button id="da-submit" class="btn cyan" type="submit" style="flex:1;">Sign In to Innertainment Media</button>
+                  <button id="da-forgot" class="btn sm" type="button">Forgot Password?</button>
+                </div>
+              </form>
+              <div style="margin-top:10px;font-size:11.5px;color:var(--muted);line-height:1.45;">
+                Your account works seamlessly across <strong>innertainment.media</strong>, the <strong>Mobile PWA</strong>, and this <strong>Desktop App</strong> — syncing your Watch Progress &amp; Watchlist automatically.
               </div>
-              <div>
-                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Active Desktop Plan Tier</div>
-                <select id="prof-tier" class="input-sm">
-                  <option value="free">Free Tier (YouTube + Free Premieres)</option>
-                  <option value="all_access">All-Access Streaming Pass ($4.95/mo)</option>
-                  <option value="ascended_master">Ascended Master Membership ($27.95/mo)</option>
-                </select>
-              </div>
-              <button id="btn-save-profile" class="btn sm cyan" type="button">Save Profile</button>
             </div>
-            <div style="font-size:11.5px;color:var(--muted);">Stripe Checkout automatically unlocks your tier upon completion.</div>
+
+            <!-- SIGNED-IN: LIVE ACCOUNT DETAILS SUMMARY -->
+            <div id="desk-account-summary" style="display:none;background:var(--surface);border:1px solid rgba(52,211,153,0.42);border-radius:16px;padding:20px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+                <div style="display:flex;align-items:center;gap:12px;">
+                  <div id="da-avatar" style="width:48px;height:48px;border-radius:50%;background:linear-gradient(135deg,var(--cyan),var(--gold));color:#05070B;font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center;overflow:hidden;">M</div>
+                  <div>
+                    <div id="da-disp-name" style="font-size:17px;font-weight:800;color:#fff;">Member</div>
+                    <div id="da-disp-email" style="font-size:12px;color:var(--muted);"></div>
+                  </div>
+                </div>
+                <span class="pill online">AUTHENTICATED</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;font-size:12.5px;">
+                <div style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;font-family:var(--mono);">Membership Plan</div>
+                  <div id="da-det-plan" style="font-weight:700;color:var(--gold);margin-top:2px;">Free Member</div>
+                </div>
+                <div style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;font-family:var(--mono);">Account Role</div>
+                  <div id="da-det-role" style="font-weight:700;color:#fff;margin-top:2px;">Subscriber</div>
+                </div>
+                <div style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;font-family:var(--mono);">Member ID</div>
+                  <div id="da-det-uid" style="font-family:var(--mono);font-size:11px;color:#CBD5E1;margin-top:2px;">—</div>
+                </div>
+                <div style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;">
+                  <div style="font-size:10px;color:var(--muted);text-transform:uppercase;font-family:var(--mono);">Member Since</div>
+                  <div id="da-det-since" style="font-weight:700;color:#fff;margin-top:2px;">—</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="da-sync-now" class="btn sm cyan" type="button">☁️ Sync Watch Library</button>
+                <button id="da-reset-pw" class="btn sm" type="button">🔑 Reset Password</button>
+                <button id="da-signout" class="btn sm danger" type="button" style="margin-left:auto;">Sign Out</button>
+              </div>
+            </div>
+
+            <!-- DESKTOP-ONLY: UPDATE ACCOUNT DETAILS FORM -->
+            <div id="desk-account-editor" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;">
+              <div style="font-size:11px;font-family:var(--mono);color:var(--cyan);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:4px;">DESKTOP ACCOUNT EDITOR</div>
+              <h3 style="margin:0 0 12px;font-size:16px;">Update Your Account Details</h3>
+              <form id="desk-profile-form">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+                  <div>
+                    <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Display Name</div>
+                    <input id="prof-name" class="input-sm" style="width:100%;" placeholder="Your name" required />
+                  </div>
+                  <div>
+                    <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Favorite Genre / Track</div>
+                    <select id="prof-genre" class="input-sm" style="width:100%;">
+                      <option value="">Select favorite...</option>
+                      <option value="Spirit-Fi / D.F.E.C.T.">Spirit-Fi / D.F.E.C.T.</option>
+                      <option value="Podcasts & Culture">Podcasts &amp; Culture</option>
+                      <option value="Music & Kav Ticket">Music &amp; Kav Ticket</option>
+                      <option value="Ascension Avenue Academy">Ascension Avenue Academy</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="margin-bottom:10px;">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Bio / About</div>
+                  <input id="prof-bio" class="input-sm" style="width:100%;" placeholder="Short member bio..." />
+                </div>
+                <div style="margin-bottom:12px;">
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Avatar Photo URL (Optional)</div>
+                  <input id="prof-photo" class="input-sm" style="width:100%;" placeholder="https://..." />
+                </div>
+                <button id="btn-save-profile" class="btn cyan" type="submit" style="width:100%;">💾 Save Account Details to Cloud</button>
+              </form>
+            </div>
           </div>
 
           <div class="plans-grid" id="billing-plans-grid"></div>

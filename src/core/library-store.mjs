@@ -203,6 +203,50 @@ export const LibraryStore = __Protect__(
       return { isFavorite, favorites: [...this.__state.favorites] };
     }
 
+    mergeCloudWatchLibrary(cloudLib) {
+      if (!cloudLib || typeof cloudLib !== 'object') return false;
+      let changed = false;
+      if (cloudLib.progress && typeof cloudLib.progress === 'object') {
+        for (const [id, cp] of Object.entries(cloudLib.progress)) {
+          const lp = this.__state.progress[id];
+          const cloudPos = Number(cp.positionSeconds ?? cp.pos ?? 0);
+          const cloudDur = Number(cp.durationSeconds ?? cp.dur ?? 60);
+          const cloudPct = Number(cp.percentWatched ?? cp.pct ?? 0);
+          const cloudTs = Number(cp.updatedAt || Date.parse(cp.lastWatchedAt || 0) || 0);
+          const localTs = lp ? Date.parse(lp.lastWatchedAt || 0) : 0;
+          if (!lp || cloudTs > localTs || cloudPct > (lp.percentWatched || 0)) {
+            this.__state.progress[id] = {
+              positionSeconds: Math.round(cloudPos),
+              durationSeconds: Math.round(cloudDur),
+              percentWatched: Math.min(100, Math.round(cloudPct)),
+              status: cp.status || (cloudPct >= 90 ? 'completed' : cloudPos > 0 ? 'in_progress' : 'unwatched'),
+              lastWatchedAt: cp.lastWatchedAt || new Date(cloudTs || Date.now()).toISOString(),
+              completedAt: cp.completedAt || (cloudPct >= 90 ? new Date().toISOString() : null),
+              playCount: Number(cp.playCount || 1),
+              totalTimeWatchedSeconds: Number(cp.totalTimeWatchedSeconds ?? cp.total ?? cloudPos),
+            };
+            changed = true;
+          }
+        }
+      }
+      if (Array.isArray(cloudLib.watchlist)) {
+        const merged = Array.from(new Set([...cloudLib.watchlist, ...this.__state.watchlist]));
+        if (merged.length !== this.__state.watchlist.length) {
+          this.__state.watchlist = merged;
+          changed = true;
+        }
+      }
+      if (Array.isArray(cloudLib.favorites)) {
+        const merged = Array.from(new Set([...cloudLib.favorites, ...this.__state.favorites]));
+        if (merged.length !== this.__state.favorites.length) {
+          this.__state.favorites = merged;
+          changed = true;
+        }
+      }
+      if (changed) this.__save();
+      return changed;
+    }
+
     buildPersonalizedDashboard(catalogItems = []) {
       const byId = new Map(catalogItems.map((it) => [it.id, it]));
       const watchSet = new Set(this.__state.watchlist);

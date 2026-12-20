@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { buildEntertainmentCatalog, BILLING_PLANS, parseDurationToSeconds, formatWatchTimeHuman } from '../src/core/catalog.mjs';
 import { LibraryStore } from '../src/core/library-store.mjs';
 import { UpdaterService, compareSemver, pickPlatformAsset } from '../src/services/updater-service.mjs';
+import { FirebaseAccountService } from '../src/services/firebase-account-service.mjs';
 
 test('Entertainment catalog & Stripe billing plans expose all Innertainment Media streaming verticals', () => {
   const catalog = buildEntertainmentCatalog();
@@ -136,5 +137,86 @@ test('UpdaterService compares semver, picks OS installers & verifies SHA-256 acr
     fs.rmSync(dl.filePath, { force: true });
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test('FirebaseAccountService signs up, signs in, updates Desktop account details, syncs watch library & isolates tokens', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'im-acct-'));
+  const svc = new FirebaseAccountService(tmp, null, 'https://innertainment.media');
+
+  // ProtectJS WeakMap guard blocks direct reading of __session
+  assert.throws(() => svc.__session, ReferenceError);
+
+  const storedDoc = {
+    fields: {
+      id: { stringValue: 'uid_member_1' },
+      email: { stringValue: 'viewer@innertainment.media' },
+      displayName: { stringValue: 'Ada Viewer' },
+      bio: { stringValue: '' },
+      favoriteGenre: { stringValue: '' },
+      role: { stringValue: 'subscriber' },
+      createdAt: { stringValue: '2026-12-19T00:00:00.000Z' },
+    },
+  };
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('/api/public-config')) {
+      return new Response(JSON.stringify({ firebase: { projectId: 'test-proj', apiKey: 'AIzaTestKey' } }), { status: 200 });
+    }
+    if (u.includes('accounts:signUp') || u.includes('accounts:signInWithPassword')) {
+      return new Response(
+        JSON.stringify({
+          localId: 'uid_member_1',
+          email: 'viewer@innertainment.media',
+          displayName: storedDoc.fields.displayName.stringValue,
+          idToken: 'mock_id_tok',
+          refreshToken: 'mock_ref_tok',
+          expiresIn: '3600',
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('accounts:update')) {
+      return new Response(JSON.stringify({ localId: 'uid_member_1' }), { status: 200 });
+    }
+    if (u.includes('/documents/users/uid_member_1')) {
+      if ((opts.method || 'GET') === 'PATCH') {
+        const body = JSON.parse(opts.body || '{}');
+        Object.assign(storedDoc.fields, body.fields || {});
+      }
+      return new Response(JSON.stringify(storedDoc), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  try {
+    const up = await svc.signUp({ displayName: 'Ada Viewer', email: 'viewer@innertainment.media', password: 'password123' });
+    assert.equal(up.ok, true);
+    assert.equal(up.account.displayName, 'Ada Viewer');
+    assert.equal(up.account.role, 'subscriber');
+
+    // Update account details on Desktop
+    const upd = await svc.updateAccountDetails({
+      displayName: 'Ada Cinema',
+      bio: 'D.F.E.C.T. fan',
+      favoriteGenre: 'Spirit-Fi / D.F.E.C.T.',
+    });
+    assert.equal(upd.ok, true);
+    assert.equal(upd.account.displayName, 'Ada Cinema');
+    assert.equal(upd.account.bio, 'D.F.E.C.T. fan');
+    assert.equal(upd.account.favoriteGenre, 'Spirit-Fi / D.F.E.C.T.');
+
+    // Sync watch library to cloud
+    const synced = await svc.syncWatchLibrary({ progress: { 'im-dfect-prologue': { pct: 50 } }, watchlist: ['im-dfect-s1e1'] });
+    assert.equal(synced.ok, true);
+
+    // Sign out clears session cleanly
+    svc.signOut();
+    assert.equal(svc.getCurrentAccount(), null);
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

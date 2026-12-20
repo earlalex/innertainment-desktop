@@ -1,6 +1,6 @@
 {
   "name": "innertainment-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Innertainment Media Desktop — Cinema Streaming, Originals Vault, Ascension Avenue Podcasts, Kav Ticket Audio, Watch Progress & Membership Billing.",
   "main": "src/main/main.mjs",
   "type": "module",

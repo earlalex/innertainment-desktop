@@ -8,6 +8,8 @@ const api = window.innertainmentApp;
 const $ = (id) => document.getElementById(id);
 
 let dashboard = null;
+let currentAccount = null;
+let authMode = 'signin';
 let billingPlans = [];
 let siteOrigin = 'https://innertainment.media';
 let activeView = 'home';
@@ -368,12 +370,11 @@ function renderAll() {
     : `<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">${emptyMsgs[activeLibTab]}</div>`;
   wireCardActions(gLib);
 
-  // Billing & Profile
-  if ($('prof-name') && document.activeElement !== $('prof-name')) $('prof-name').value = prof.displayName || '';
-  if ($('prof-email') && document.activeElement !== $('prof-email')) $('prof-email').value = prof.email || '';
-  if ($('prof-tier')) $('prof-tier').value = prof.planTier || 'free';
+  // Account & Auth UI
+  renderDesktopAccountUi();
 
   const plansBox = $('billing-plans-grid');
+  const emailParam = currentAccount?.email ? `?prefilled_email=${encodeURIComponent(currentAccount.email)}` : '';
   plansBox.innerHTML = billingPlans
     .map((p) => {
       const isActive = prof.planTier === p.planTier;
@@ -402,12 +403,65 @@ function renderAll() {
       const plan = billingPlans.find((p) => p.id === btn.dataset.checkoutPlan);
       if (!plan) return;
       api.openCheckout({
-        url: plan.stripePaymentLink,
+        url: `${plan.stripePaymentLink}${emailParam}`,
         title: `Innertainment Media Billing — ${plan.name}`,
         planTier: plan.planTier,
       });
     })
   );
+}
+
+function renderDesktopAccountUi() {
+  const topBtn = $('btn-top-billing');
+  const authCard = $('desk-auth-card');
+  const sumCard = $('desk-account-summary');
+  const editCard = $('desk-account-editor');
+
+  if (currentAccount) {
+    const name = currentAccount.displayName || currentAccount.email?.split('@')[0] || 'Member';
+    if (topBtn) {
+      topBtn.textContent = `👤 ${name}`;
+      topBtn.className = 'btn sm gold';
+    }
+    if (authCard) authCard.style.display = 'none';
+    if (sumCard) sumCard.style.display = 'block';
+    if (editCard) editCard.style.display = 'block';
+
+    const av = $('da-avatar');
+    if (av) {
+      av.innerHTML = currentAccount.photoURL
+        ? `<img src="${esc(currentAccount.photoURL)}" style="width:100%;height:100%;object-fit:cover;" alt="" />`
+        : esc(name.charAt(0).toUpperCase());
+    }
+    if ($('da-disp-name')) $('da-disp-name').textContent = name;
+    if ($('da-disp-email')) $('da-disp-email').textContent = currentAccount.email || '';
+
+    const planNames = {
+      ascended_master: 'Ascended Master ($27.95/mo)',
+      all_access: 'All-Access Streaming ($4.95/mo)',
+      free: 'Free Member',
+    };
+    if ($('da-det-plan')) $('da-det-plan').textContent = planNames[currentAccount.planTier] || 'Free Member';
+    if ($('da-det-role')) $('da-det-role').textContent = String(currentAccount.role || 'subscriber').replace(/^./, (c) => c.toUpperCase());
+    if ($('da-det-uid')) $('da-det-uid').textContent = `${String(currentAccount.uid || '').slice(0, 14)}…`;
+    if ($('da-det-since')) {
+      const dt = currentAccount.createdAt ? new Date(currentAccount.createdAt) : null;
+      $('da-det-since').textContent = dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleDateString() : 'Active';
+    }
+
+    if ($('prof-name') && document.activeElement !== $('prof-name')) $('prof-name').value = currentAccount.displayName || '';
+    if ($('prof-bio') && document.activeElement !== $('prof-bio')) $('prof-bio').value = currentAccount.bio || '';
+    if ($('prof-genre') && document.activeElement !== $('prof-genre')) $('prof-genre').value = currentAccount.favoriteGenre || '';
+    if ($('prof-photo') && document.activeElement !== $('prof-photo')) $('prof-photo').value = currentAccount.photoURL || '';
+  } else {
+    if (topBtn) {
+      topBtn.textContent = '👤 Sign In / Account';
+      topBtn.className = 'btn sm cyan';
+    }
+    if (authCard) authCard.style.display = 'block';
+    if (sumCard) sumCard.style.display = 'none';
+    if (editCard) editCard.style.display = 'none';
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -807,16 +861,93 @@ function bindEvents() {
     if (activeTheaterItem?.youtubeUrl) api.openExternal(activeTheaterItem.youtubeUrl);
   });
 
-  // Billing portal & profile controls
-  $('btn-save-profile').addEventListener('click', async () => {
-    dashboard = await api.updateProfile({
-      displayName: $('prof-name').value.trim(),
-      email: $('prof-email').value.trim(),
-      planTier: $('prof-tier').value,
-    });
+  // Native Firebase Auth & Desktop Account Editor controls
+  const setAuthErr = (msg) => {
+    const el = $('da-error');
+    if (!el) return;
+    el.style.display = msg ? 'block' : 'none';
+    el.textContent = msg || '';
+  };
+  const setAuthMode = (mode) => {
+    authMode = mode;
+    setAuthErr('');
+    $('da-tab-signin')?.classList.toggle('active', mode === 'signin');
+    $('da-tab-signup')?.classList.toggle('active', mode === 'signup');
+    if ($('da-name-wrap')) $('da-name-wrap').style.display = mode === 'signup' ? 'block' : 'none';
+    if ($('da-submit')) $('da-submit').textContent = mode === 'signup' ? 'Create Free Account' : 'Sign In to Innertainment Media';
+  };
+  $('da-tab-signin')?.addEventListener('click', () => setAuthMode('signin'));
+  $('da-tab-signup')?.addEventListener('click', () => setAuthMode('signup'));
+
+  $('desk-auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAuthErr('');
+    const btn = $('da-submit');
+    btn.disabled = true;
+    btn.textContent = authMode === 'signup' ? 'Creating Account...' : 'Signing In...';
+    const payload = {
+      displayName: $('da-name')?.value.trim() || '',
+      email: $('da-email').value.trim(),
+      password: $('da-password').value,
+    };
+    const r = authMode === 'signup' ? await api.auth.signUp(payload) : await api.auth.signIn(payload);
+    btn.disabled = false;
+    setAuthMode(authMode);
+    if (!r?.ok) {
+      setAuthErr(r?.error || 'Authentication failed.');
+      return;
+    }
+    currentAccount = r.account;
+    if (r.dashboard) dashboard = r.dashboard;
+    $('da-password').value = '';
     renderAll();
-    toast('Saved your Innertainment Media profile & tier!', 'ok');
+    toast(authMode === 'signup' ? 'Account created & signed in!' : `Welcome back, ${currentAccount.displayName}!`, 'ok');
   });
+
+  $('da-forgot')?.addEventListener('click', async () => {
+    const email = $('da-email').value.trim();
+    if (!email) return setAuthErr('Enter your email above first, then click Forgot Password.');
+    setAuthErr('');
+    const r = await api.auth.sendPasswordReset(email);
+    toast(r?.ok ? `Password reset email sent to ${email}!` : r?.error || 'Reset failed', r?.ok ? 'ok' : 'err');
+  });
+
+  $('desk-profile-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('btn-save-profile');
+    btn.disabled = true;
+    btn.textContent = 'Saving to Cloud...';
+    const r = await api.auth.updateDetails({
+      displayName: $('prof-name').value.trim(),
+      bio: $('prof-bio').value.trim(),
+      favoriteGenre: $('prof-genre').value,
+      photoURL: $('prof-photo').value.trim(),
+    });
+    btn.disabled = false;
+    btn.textContent = '💾 Save Account Details to Cloud';
+    if (!r?.ok) return toast(r?.error || 'Could not update account details', 'err');
+    currentAccount = r.account;
+    if (r.dashboard) dashboard = r.dashboard;
+    renderAll();
+    toast('Updated your Innertainment Media account details across all devices!', 'ok');
+  });
+
+  $('da-sync-now')?.addEventListener('click', async () => {
+    const r = await api.auth.syncLibrary();
+    toast(r?.ok ? 'Synced Watch Progress & Watchlist to Cloud ☁️' : r?.error || 'Sign in first to sync', r?.ok ? 'ok' : 'err');
+  });
+  $('da-reset-pw')?.addEventListener('click', async () => {
+    const r = await api.auth.sendPasswordReset(currentAccount?.email);
+    toast(r?.ok ? `Password reset link sent to ${currentAccount?.email}!` : r?.error || 'Reset failed', r?.ok ? 'ok' : 'err');
+  });
+  $('da-signout')?.addEventListener('click', async () => {
+    const r = await api.auth.signOut();
+    currentAccount = null;
+    if (r?.dashboard) dashboard = r.dashboard;
+    renderAll();
+    toast('Signed out of Innertainment Media', 'info');
+  });
+
   $('btn-portal-account').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/account`));
   $('btn-portal-login').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/login`));
   $('btn-portal-reload').addEventListener('click', () => billingWebview?.reload());
@@ -838,12 +969,23 @@ async function boot() {
   const data = await api.getBootstrap();
   siteOrigin = data.siteOrigin || siteOrigin;
   billingPlans = data.billingPlans || [];
+  currentAccount = data.account || null;
   dashboard = data.dashboard;
 
   initAudioDock();
-  initAppUpdaterUi(data.appVersion || '1.0.0');
+  initAppUpdaterUi(data.appVersion || '1.1.0');
   renderAll();
   await checkConnectivity(false);
+
+  // Restore & refresh encrypted Firebase Auth session silently in background
+  if (api.auth?.restore) {
+    const restored = await api.auth.restore().catch(() => null);
+    if (restored?.authenticated && restored.account) {
+      currentAccount = restored.account;
+      if (restored.dashboard) dashboard = restored.dashboard;
+      renderAll();
+    }
+  }
 
   // Subtle hero auto-rotate every 9s when on Home
   heroTimer = setInterval(() => {

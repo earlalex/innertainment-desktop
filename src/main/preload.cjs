@@ -8,6 +8,17 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
   getBootstrap: () => ipcRenderer.invoke('app:bootstrap'),
   checkConnection: () => ipcRenderer.invoke('net:check'),
 
+  // Native Firebase Authentication, Account Details & Cloud Watch Sync
+  auth: {
+    restore: () => ipcRenderer.invoke('auth:restore'),
+    signUp: (payload) => ipcRenderer.invoke('auth:signup', payload),
+    signIn: (payload) => ipcRenderer.invoke('auth:signin', payload),
+    updateDetails: (payload) => ipcRenderer.invoke('auth:update-details', payload),
+    sendPasswordReset: (email) => ipcRenderer.invoke('auth:reset-password', email),
+    syncLibrary: () => ipcRenderer.invoke('auth:sync-library'),
+    signOut: () => ipcRenderer.invoke('auth:signout'),
+  },
+
   // Watch Progress, Continue Watching, Watchlist & Profile
   getDashboard: () => ipcRenderer.invoke('library:dashboard'),
   recordProgress: (payload) => ipcRenderer.invoke('library:record-progress', payload),

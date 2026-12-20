@@ -3,7 +3,7 @@
  * Built on Electron + ProtectJS v3.1 + Native GitHub Releases Auto-Updater.
  */
 
-import { app, BrowserWindow, ipcMain, shell, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { VERSION as PROTECT_VERSION } from '../../vendor/protectjs/protect.esm.j
 import { SITE_ORIGIN, BILLING_PLANS, buildEntertainmentCatalog } from '../core/catalog.mjs';
 import { LibraryStore } from '../core/library-store.mjs';
 import { UpdaterService } from '../services/updater-service.mjs';
+import { FirebaseAccountService } from '../services/firebase-account-service.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,7 @@ const APP_ROOT = path.resolve(__dirname, '..', '..');
 
 let mainWindow = null;
 let library = null;
+let accounts = null;
 let updater = null;
 let catalog = [];
 
@@ -25,6 +27,7 @@ function initServices() {
   const dataDir = path.join(app.getPath('userData'), 'innertainment-media-desktop');
   fs.mkdirSync(dataDir, { recursive: true });
   library = new LibraryStore(dataDir);
+  accounts = new FirebaseAccountService(dataDir, safeStorage, SITE_ORIGIN);
   catalog = buildEntertainmentCatalog();
   updater = new UpdaterService({
     owner: 'earlalex',
@@ -32,6 +35,18 @@ function initServices() {
     productName: 'Innertainment Media',
     currentVersion: app.getVersion(),
   });
+}
+
+function applyAccountToLibrary(account) {
+  if (!account) return;
+  library.updateProfile({
+    displayName: account.displayName || '',
+    email: account.email || '',
+    planTier: account.planTier || 'free',
+  });
+  if (account.watchLibrary) {
+    library.mergeCloudWatchLibrary(account.watchLibrary);
+  }
 }
 
 function getAppIcon() {
@@ -110,8 +125,44 @@ function registerIpc() {
     protectVersion: PROTECT_VERSION,
     siteOrigin: SITE_ORIGIN,
     billingPlans: BILLING_PLANS,
+    account: accounts.getCurrentAccount(),
     dashboard: library.buildPersonalizedDashboard(catalog),
   }));
+
+  // Native Firebase Authentication, Account Details & Cloud Watch Sync
+  ipcMain.handle('auth:restore', async () => {
+    const r = await accounts.restoreSession();
+    if (r.authenticated && r.account) applyAccountToLibrary(r.account);
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('auth:signup', async (_e, payload) => {
+    const r = await accounts.signUp(payload || {});
+    if (r.ok && r.account) {
+      applyAccountToLibrary(r.account);
+      await accounts.syncWatchLibrary(library.getState());
+    }
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('auth:signin', async (_e, payload) => {
+    const r = await accounts.signIn(payload || {});
+    if (r.ok && r.account) {
+      applyAccountToLibrary(r.account);
+      await accounts.syncWatchLibrary(library.getState());
+    }
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('auth:update-details', async (_e, payload) => {
+    const r = await accounts.updateAccountDetails(payload || {});
+    if (r.ok && r.account) applyAccountToLibrary(r.account);
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('auth:reset-password', async (_e, email) => accounts.sendPasswordReset(email));
+  ipcMain.handle('auth:sync-library', async () => accounts.syncWatchLibrary(library.getState()));
+  ipcMain.handle('auth:signout', () => {
+    accounts.signOut();
+    library.updateProfile({ displayName: 'Guest Viewer', email: '', planTier: 'free' });
+    return { ok: true, account: null, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
 
   ipcMain.handle('net:check', async () => {
     try {
@@ -133,22 +184,27 @@ function registerIpc() {
   ipcMain.handle('library:dashboard', () => library.buildPersonalizedDashboard(catalog));
   ipcMain.handle('library:record-progress', (_e, payload) => {
     library.recordProgress(payload || {});
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:mark-completed', (_e, { itemId, durationSeconds }) => {
     library.markCompleted(itemId, durationSeconds);
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:reset-progress', (_e, itemId) => {
     library.resetProgress(itemId);
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:toggle-watchlist', (_e, itemId) => {
     const r = library.toggleWatchlist(itemId);
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
     return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
   });
   ipcMain.handle('library:toggle-favorite', (_e, itemId) => {
     const r = library.toggleFavorite(itemId);
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
     return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
   });
   ipcMain.handle('library:update-profile', (_e, patch) => {
