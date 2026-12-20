@@ -356,7 +356,7 @@ export function buildEntertainmentCatalog() {
       description:
         'Red carpet and fairway coverage from Sheila Washington’s 2nd Annual All Sports Reunion: Legends & Executives Golf Invitational at Bali Hai Golf Club on the Las Vegas Strip.',
       category: 'Events & Specials',
-      thumbnail: '../../assets/images/earlalex-event-suit.jpg',
+      thumbnail: 'https://i.ytimg.com/vi/7mpxooV70Rg/sddefault.jpg',
       duration: '19:20',
       badge: 'FULL SPECIAL',
     }),
