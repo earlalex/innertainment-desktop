@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Innertainment Media — Streaming, Podcasts &amp; Audio</title>
+    <link rel="icon" type="image/svg+xml" href="../../assets/icon.svg" />
+    <link rel="icon" type="image/png" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- TOPBAR -->
+      <header class="topbar">
+        <div class="brand-lock">
+          <img src="../../assets/icon.svg" alt="Innertainment Media" />
+          <div>
+            <div class="brand-title">INNERTAINMENT MEDIA</div>
+            <div class="brand-sub">FOR YOUR INNER ATTAINMENT · DESKTOP CINEMA</div>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input id="global-search" class="search-input" type="search" placeholder="Search D.F.E.C.T., Ascension Avenue, Kav Ticket, Shorts..." />
+        </div>
+
+        <div class="topbar-right">
+          <span class="pill online" id="pill-network">● ONLINE</span>
+          <span class="pill gold" id="pill-plan-tier">FREE TIER</span>
+          <button id="btn-app-update" class="btn sm" type="button" title="Check for Innertainment Media app updates">v1.0.0 · ↻ Updates</button>
+          <button id="btn-top-billing" class="btn sm gold" type="button">💳 Membership &amp; Billing</button>
+        </div>
+      </header>
+
+      <!-- SLIM ENTERTAINMENT SIDEBAR -->
+      <aside class="sidebar">
+        <div class="nav-label">Stream</div>
+        <button class="nav-item active" data-view="home" type="button">
+          <span>🎬</span> <span>Home Cinema</span>
+        </button>
+        <button class="nav-item" data-view="originals" type="button">
+          <span>✦</span> <span>Originals Vault</span>
+          <span class="nav-badge" id="badge-originals">0</span>
+        </button>
+        <button class="nav-item" data-view="videos" type="button">
+          <span>📺</span> <span>Videos &amp; Shorts</span>
+        </button>
+        <button class="nav-item" data-view="podcasts" type="button">
+          <span>🎙️</span> <span>Podcasts</span>
+        </button>
+        <button class="nav-item" data-view="audio" type="button">
+          <span>🎵</span> <span>Audio &amp; Music</span>
+        </button>
+        <button class="nav-item" data-view="live" type="button">
+          <span>🔴</span> <span>Live Arena</span>
+        </button>
+
+        <div class="nav-label">Personalization</div>
+        <button class="nav-item" data-view="library" type="button">
+          <span>📚</span> <span>My Library &amp; Progress</span>
+          <span class="nav-badge" id="badge-watchlist">0</span>
+        </button>
+        <button class="nav-item" data-view="billing" type="button">
+          <span>💳</span> <span>Account &amp; Billing</span>
+        </button>
+
+        <div class="sidebar-progress-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#fff;">Your Watch Progress</strong>
+            <span id="sb-pct" style="font-family:var(--mono);color:var(--cyan);font-weight:700;">0%</span>
+          </div>
+          <div class="mini-bar"><div class="mini-bar-fill" id="sb-bar" style="width:0%;"></div></div>
+          <div id="sb-stats" style="color:var(--muted);font-size:11px;">0 watched · 0 in progress · 0s total</div>
+        </div>
+      </aside>
+
+      <!-- MAIN ENTERTAINMENT STAGE -->
+      <main class="main-area" id="main-area">
+        <!-- HOME CINEMA -->
+        <section class="view active" id="view-home">
+          <div class="hero-banner" id="hero-banner">
+            <img id="hero-img" class="hero-bg" src="../../assets/images/dfect-hero-chamber.jpg" alt="" />
+            <div class="hero-scrim"></div>
+            <div class="hero-content">
+              <span class="hero-kicker" id="hero-kicker">FREE PREMIERE</span>
+              <h1 class="hero-title" id="hero-title">D.F.E.C.T. | PROLOGUE: Thimphu Valley</h1>
+              <p class="hero-desc" id="hero-desc"></p>
+              <div class="hero-actions">
+                <button id="btn-hero-play" class="btn primary" type="button">▶ Watch Now</button>
+                <button id="btn-hero-watchlist" class="btn ghost" type="button">+ Add to Watchlist</button>
+                <span id="hero-progress-pill" class="pill" style="display:none;"></span>
+              </div>
+            </div>
+            <div class="hero-dots" id="hero-dots"></div>
+          </div>
+
+          <div id="home-continue-wrap" style="display:none;">
+            <div class="section-head">
+              <h2>Continue Watching</h2>
+              <span class="section-sub">Pick up right where you left off</span>
+            </div>
+            <div class="media-rail" id="home-continue-rail"></div>
+          </div>
+
+          <div class="section-head">
+            <h2>✦ Innertainment Originals Vault</h2>
+            <button class="btn sm" data-jump="originals" type="button">View All →</button>
+          </div>
+          <div class="media-rail" id="home-originals-rail"></div>
+
+          <div class="section-head">
+            <h2>🎙️ Ascension Avenue Podcast &amp; Studio Audio</h2>
+            <button class="btn sm" data-jump="podcasts" type="button">Podcasts →</button>
+          </div>
+          <div class="media-rail" id="home-podcasts-rail"></div>
+
+          <div id="home-watchlist-wrap">
+            <div class="section-head">
+              <h2>📌 Your Watchlist (To Watch)</h2>
+              <button class="btn sm" data-jump="library" type="button">Manage Library →</button>
+            </div>
+            <div class="media-rail" id="home-watchlist-rail"></div>
+          </div>
+        </section>
+
+        <!-- ORIGINALS VAULT -->
+        <section class="view" id="view-originals">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>✦ Innertainment Originals Vault</h2>
+              <div class="section-sub">D.F.E.C.T. Originals, Director’s Cuts, Kav Ticket Specials &amp; Collector Deep Dives. Stream with All-Access ($4.95/mo) or 72-Hr Watch Tokens ($1.95).</div>
+            </div>
+            <button class="btn sm gold" data-jump="billing" type="button">Unlock All-Access ($4.95/mo)</button>
+          </div>
+          <div class="media-grid" id="grid-originals"></div>
+        </section>
+
+        <!-- VIDEOS & SHORTS -->
+        <section class="view" id="view-videos">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>📺 Videos &amp; Official Shorts</h2>
+              <div class="section-sub">Full-length premieres, Las Vegas coverage, and official @Innertainment-Media Shorts with progress tracking.</div>
+            </div>
+            <div class="tab-bar" style="margin:0;">
+              <button class="tab-btn active" data-vfilter="all" type="button">All</button>
+              <button class="tab-btn" data-vfilter="full" type="button">Full Videos</button>
+              <button class="tab-btn" data-vfilter="shorts" type="button">Shorts</button>
+              <button class="tab-btn" data-vfilter="unwatched" type="button">Unwatched Only</button>
+            </div>
+          </div>
+          <div class="media-grid" id="grid-videos"></div>
+        </section>
+
+        <!-- PODCASTS -->
+        <section class="view" id="view-podcasts">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>🎙️ The Ascension Avenue Podcast</h2>
+              <div class="section-sub">Full video &amp; audio conversations on power, purpose, voting rights, and overcoming — hosted by Earl "EarlAlex" Alexander.</div>
+            </div>
+            <button class="btn sm" id="btn-open-yt-channel" type="button">▶ YouTube Channel ↗</button>
+          </div>
+          <div class="media-grid" id="grid-podcasts"></div>
+        </section>
+
+        <!-- AUDIO & MUSIC -->
+        <section class="view" id="view-audio">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>🎵 Audio &amp; Music — Kav Ticket &amp; Studio Masters</h2>
+              <div class="section-sub">Listen directly in the persistent desktop audio dock while browsing. Listen progress is tracked automatically.</div>
+            </div>
+            <button class="btn sm gold" id="btn-buy-automaton" type="button">Own WAV + MP3 Master ($1.99)</button>
+          </div>
+          <div class="media-grid" id="grid-audio"></div>
+        </section>
+
+        <!-- LIVE ARENA -->
+        <section class="view" id="view-live">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>🔴 Innertainment Live Broadcast Arena</h2>
+              <div class="section-sub">Free live community screenings, paid-seat workshops, and PPV premiere events.</div>
+            </div>
+          </div>
+          <div class="media-grid" id="grid-live"></div>
+        </section>
+
+        <!-- MY LIBRARY & PERSONALIZATION -->
+        <section class="view" id="view-library">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>📚 My Library — Watched, In Progress &amp; Watchlist</h2>
+              <div class="section-sub">See exactly what you've watched, how much time you've spent, what's left in progress, and what's queued to watch next.</div>
+            </div>
+          </div>
+
+          <div class="stats-grid" id="library-stats-grid"></div>
+
+          <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 18px;margin-bottom:20px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="font-size:13px;">Overall Innertainment Catalog Completion</strong>
+              <span id="lib-overall-pct" style="font-family:var(--mono);font-size:12px;color:var(--cyan);font-weight:700;">0%</span>
+            </div>
+            <div class="mini-bar" style="height:8px;"><div class="mini-bar-fill" id="lib-overall-bar" style="width:0%;"></div></div>
+          </div>
+
+          <div class="tab-bar" id="lib-tabs">
+            <button class="tab-btn active" data-libtab="continue" type="button">▶ Continue Watching</button>
+            <button class="tab-btn" data-libtab="towatch" type="button">📌 To Watch (Watchlist)</button>
+            <button class="tab-btn" data-libtab="watched" type="button">✓ Watched History</button>
+            <button class="tab-btn" data-libtab="favorites" type="button">♡ Favorites</button>
+          </div>
+
+          <div class="media-grid" id="grid-library"></div>
+        </section>
+
+        <!-- ACCOUNT & BILLING -->
+        <section class="view" id="view-billing">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>💳 Account, Membership &amp; Billing</h2>
+              <div class="section-sub">Subscribe, buy 72-Hour Watch Tokens, manage payment methods, and sign into your Innertainment Media account right inside the app.</div>
+            </div>
+            <button class="btn sm" id="btn-open-web-account" type="button">Open innertainment.media/account ↗</button>
+          </div>
+
+          <!-- Profile & Local Access Sync -->
+          <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between;">
+            <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;">
+              <div>
+                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Viewer Display Name</div>
+                <input id="prof-name" class="input-sm" style="width:200px;" placeholder="Your name" />
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Member Email</div>
+                <input id="prof-email" class="input-sm" type="email" style="width:230px;" placeholder="you@example.com" />
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Active Desktop Plan Tier</div>
+                <select id="prof-tier" class="input-sm">
+                  <option value="free">Free Tier (YouTube + Free Premieres)</option>
+                  <option value="all_access">All-Access Streaming Pass ($4.95/mo)</option>
+                  <option value="ascended_master">Ascended Master Membership ($27.95/mo)</option>
+                </select>
+              </div>
+              <button id="btn-save-profile" class="btn sm cyan" type="button">Save Profile</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">Stripe Checkout automatically unlocks your tier upon completion.</div>
+          </div>
+
+          <div class="plans-grid" id="billing-plans-grid"></div>
+
+          <div class="account-portal-box">
+            <div class="account-portal-bar">
+              <div>
+                <strong style="font-size:13.5px;">🔐 Live Innertainment Media Account &amp; Stripe Billing Portal</strong>
+                <div style="font-size:11px;color:var(--muted);">Sign in with your Innertainment Media credentials to view invoices, cancel/update plans, or manage Watch Tokens.</div>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button id="btn-portal-account" class="btn sm" type="button">Account &amp; Billing</button>
+                <button id="btn-portal-login" class="btn sm cyan" type="button">Sign In</button>
+                <button id="btn-portal-reload" class="btn sm" type="button">↻</button>
+              </div>
+            </div>
+            <div id="billing-webview-host" style="height:520px;background:#05070B;"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- PERSISTENT BOTTOM AUDIO DOCK -->
+      <footer class="audio-dock">
+        <div class="dock-track">
+          <img id="dock-cover" class="dock-cover" src="../../assets/images/kav-ticket-portrait.jpg" alt="" />
+          <div style="min-width:0;">
+            <div id="dock-title" class="dock-title">Automaton (Breaking Curses EP Intro)</div>
+            <div id="dock-artist" class="dock-artist">Kav Ticket · Breaking Curses EP</div>
+          </div>
+        </div>
+
+        <div class="dock-center">
+          <div class="dock-controls">
+            <button id="dock-back15" class="btn sm" type="button" title="Back 15s">↺ 15s</button>
+            <button id="dock-play" class="btn sm cyan" type="button">▶ Play</button>
+            <button id="dock-fwd15" class="btn sm" type="button" title="Forward 15s">15s ↻</button>
+          </div>
+          <div class="dock-scrub-row">
+            <span id="dock-cur">0:00</span>
+            <input id="dock-scrub" class="dock-range" type="range" min="0" max="100" value="0" />
+            <span id="dock-dur">2:06</span>
+          </div>
+        </div>
+
+        <div class="dock-right">
+          <span style="font-size:12px;">🔊</span>
+          <input id="dock-vol" class="dock-range" style="max-width:95px;" type="range" min="0" max="1" step="0.05" value="0.9" />
+          <button id="dock-fav" class="btn sm" type="button" title="Favorite track">♡</button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- OFFLINE OVERLAY (Internet required to stream) -->
+    <div class="offline-overlay" id="offline-overlay">
+      <div style="font-size:44px;margin-bottom:12px;">📡</div>
+      <h2 style="margin:0 0 8px;">Internet Connection Required</h2>
+      <p style="color:var(--muted);max-width:440px;line-height:1.55;margin:0 0 18px;">
+        Innertainment Media Desktop streams live video, podcasts, and billing directly from <strong>innertainment.media</strong>. Reconnect to the internet to continue watching.
+      </p>
+      <button id="btn-retry-online" class="btn cyan" type="button">↻ Retry Connection</button>
+    </div>
+
+    <!-- CINEMA THEATER PLAYER MODAL -->
+    <div class="modal-backdrop" id="theater-modal">
+      <div class="theater-sheet">
+        <div class="theater-stage" id="theater-stage"></div>
+        <div class="theater-info">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:260px;">
+              <span class="hero-kicker" id="th-badge">FREE STREAM</span>
+              <h2 id="th-title" style="margin:4px 0 4px;font-size:21px;"></h2>
+              <div id="th-sub" style="font-size:12.5px;color:var(--muted);"></div>
+            </div>
+            <button id="btn-th-close" class="btn sm" type="button">✕ Close</button>
+          </div>
+
+          <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:11.5px;">
+            <span id="th-progress-text" style="color:var(--cyan);">Watched: 0:00 / 0:00 (0%)</span>
+            <span id="th-remaining-text" style="color:var(--muted);"></span>
+          </div>
+          <div class="theater-progress-bar">
+            <div class="theater-progress-fill" id="th-progress-fill" style="width:0%;"></div>
+          </div>
+
+          <p id="th-desc" style="color:#C7D4E4;font-size:13.5px;line-height:1.55;margin:10px 0 16px;"></p>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button id="btn-th-watchlist" class="btn sm" type="button">+ Watchlist</button>
+            <button id="btn-th-complete" class="btn sm cyan" type="button">✓ Mark Watched</button>
+            <button id="btn-th-reset" class="btn sm" type="button">↻ Reset Progress</button>
+            <button id="btn-th-fav" class="btn sm" type="button">♡ Favorite</button>
+            <button id="btn-th-unlock" class="btn sm gold" type="button" style="display:none;">🔓 Unlock Full Access</button>
+            <button id="btn-th-yt" class="btn sm" type="button" style="margin-left:auto;">▶ Watch on YouTube ↗</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack"></div>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

@@ -1,0 +1,857 @@
+/**
+ * src/renderer/app.mjs — Innertainment Media Desktop Entertainment Controller
+ * Powers Cinema Hero, Continue Watching, Watch Progress, Watchlist, Persistent Audio Dock,
+ * In-App Stripe Billing, Online Connectivity Check, and Native Auto-Updater.
+ */
+
+const api = window.innertainmentApp;
+const $ = (id) => document.getElementById(id);
+
+let dashboard = null;
+let billingPlans = [];
+let siteOrigin = 'https://innertainment.media';
+let activeView = 'home';
+let activeVideoFilter = 'all';
+let activeLibTab = 'continue';
+let searchQuery = '';
+let heroIndex = 0;
+let heroTimer = null;
+
+// Theater Player state (YouTube IFrame API + live second-by-second progress tracking)
+let activeTheaterItem = null;
+let ytApiReadyPromise = null;
+let ytPlayer = null;
+let ytPollTimer = null;
+let lastRecordedPos = 0;
+let billingWebview = null;
+
+// Persistent Audio Dock state
+const audioEl = new Audio();
+let activeAudioItem = null;
+let lastAudioSavedPos = 0;
+
+function esc(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function toast(msg, tone = 'info') {
+  const stack = $('toast-stack');
+  const el = document.createElement('div');
+  el.className = `toast ${tone}`;
+  el.textContent = msg;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 3800);
+}
+
+/* --------------------------------------------------------------------------
+   ONLINE CONNECTIVITY GUARD (Streaming requires internet)
+   -------------------------------------------------------------------------- */
+async function checkConnectivity(showToast = false) {
+  const pill = $('pill-network');
+  const overlay = $('offline-overlay');
+  const r = await api.checkConnection();
+  const isOnline = Boolean(r?.online && navigator.onLine);
+  if (pill) {
+    pill.className = isOnline ? 'pill online' : 'pill offline';
+    pill.textContent = isOnline ? '● ONLINE' : '● OFFLINE';
+  }
+  if (overlay) {
+    overlay.classList.toggle('visible', !isOnline);
+  }
+  if (showToast) {
+    toast(isOnline ? 'Connected to innertainment.media!' : 'Still offline — check your internet connection.', isOnline ? 'ok' : 'err');
+  }
+  return isOnline;
+}
+
+/* --------------------------------------------------------------------------
+   VIEW NAVIGATION & RENDERING
+   -------------------------------------------------------------------------- */
+function switchView(view) {
+  activeView = view;
+  document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
+  $('main-area').scrollTop = 0;
+  if (view === 'billing') mountBillingPortal(`${siteOrigin}/account`);
+  renderAll();
+}
+
+function getFilteredItems() {
+  const items = dashboard?.items || [];
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (it) =>
+      String(it.title || '').toLowerCase().includes(q) ||
+      String(it.subtitle || '').toLowerCase().includes(q) ||
+      String(it.category || '').toLowerCase().includes(q) ||
+      (it.tags || []).some((t) => String(t).toLowerCase().includes(q))
+  );
+}
+
+function renderMediaCard(item) {
+  const wp = item.watchProgress || { percentWatched: 0, status: 'unwatched', remainingFormatted: '' };
+  const isDone = wp.status === 'completed';
+  const inProg = wp.status === 'in_progress' && wp.percentWatched > 0;
+  const isLocked = !item.hasAccess;
+
+  const topBadgeClass =
+    item.mediaType === 'live' ? 'thumb-badge live' : item.access !== 'free' ? 'thumb-badge vault' : 'thumb-badge';
+
+  const statusLine = isDone
+    ? `<div class="progress-caption done">✓ Watched (100%)</div>`
+    : inProg
+      ? `<div class="progress-caption">▶ ${wp.percentWatched}% watched · ${esc(wp.remainingFormatted)}</div>`
+      : item.inWatchlist
+        ? `<div class="progress-caption" style="color:var(--gold);">📌 In Watchlist · Ready to Watch</div>`
+        : `<div class="progress-caption" style="color:var(--muted);">Unwatched · ${esc(item.duration)}</div>`;
+
+  const playLabel =
+    item.mediaType === 'audio'
+      ? '🎵 Listen'
+      : inProg
+        ? `▶ Resume (${wp.resumeLabel})`
+        : isDone
+          ? '↻ Watch Again'
+          : isLocked
+            ? '▶ Preview / Unlock'
+            : '▶ Watch';
+
+  return `
+    <article class="media-card" data-card-id="${esc(item.id)}">
+      <div class="media-thumb-wrap" data-play="${esc(item.id)}">
+        <img class="media-thumb" src="${esc(item.thumbnail)}" alt="${esc(item.title)}" loading="lazy" />
+        <span class="${topBadgeClass}">${esc(item.badge)}</span>
+        ${isDone ? `<span class="thumb-badge watched">✓ WATCHED</span>` : ''}
+        <span class="thumb-duration">${esc(item.duration)}</span>
+        ${
+          wp.percentWatched > 0
+            ? `<div class="thumb-progress-track"><div class="thumb-progress-fill ${isDone ? 'done' : ''}" style="width:${wp.percentWatched}%;"></div></div>`
+            : ''
+        }
+      </div>
+      <div class="media-body">
+        <div class="media-title" data-play="${esc(item.id)}">${esc(item.title)}</div>
+        <div class="media-meta">${esc(item.subtitle)}</div>
+        ${statusLine}
+        <div class="media-actions">
+          <button class="btn sm ${isLocked ? 'gold' : 'primary'}" data-play="${esc(item.id)}" type="button">${playLabel}</button>
+          <button class="btn sm" data-wl="${esc(item.id)}" type="button" title="Toggle Watchlist">${item.inWatchlist ? '✓ Listed' : '+ List'}</button>
+          <button class="btn sm" data-done="${esc(item.id)}" type="button" title="${isDone ? 'Reset watch progress' : 'Mark as Watched'}">${isDone ? '↺' : '✓'}</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function wireCardActions(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-play]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const item = (dashboard?.items || []).find((x) => x.id === el.dataset.play);
+      if (!item) return;
+      if (item.mediaType === 'audio') playAudioItem(item);
+      else openTheater(item);
+    })
+  );
+  container.querySelectorAll('[data-wl]').forEach((el) =>
+    el.addEventListener('click', async () => {
+      const r = await api.toggleWatchlist(el.dataset.wl);
+      dashboard = r.dashboard;
+      renderAll();
+      toast(r.inWatchlist ? 'Added to Your Watchlist (To Watch)' : 'Removed from Watchlist', 'ok');
+    })
+  );
+  container.querySelectorAll('[data-done]').forEach((el) =>
+    el.addEventListener('click', async () => {
+      const item = (dashboard?.items || []).find((x) => x.id === el.dataset.done);
+      if (!item) return;
+      if (item.watchProgress?.status === 'completed') {
+        dashboard = await api.resetProgress(item.id);
+        toast(`Reset progress for "${item.title}"`, 'info');
+      } else {
+        dashboard = await api.markCompleted(item.id, item.durationSeconds);
+        toast(`Marked "${item.title}" as Watched ✓`, 'ok');
+      }
+      renderAll();
+    })
+  );
+}
+
+function renderHero() {
+  const slides = (dashboard?.items || []).filter((x) => x.heroFeatured);
+  if (!slides.length) return;
+  if (heroIndex >= slides.length) heroIndex = 0;
+  const item = slides[heroIndex];
+
+  $('hero-img').src = item.thumbnail;
+  $('hero-kicker').textContent = item.badge || 'INNERTAINMENT ORIGINAL';
+  $('hero-title').textContent = item.title;
+  $('hero-desc').textContent = item.description;
+
+  const wp = item.watchProgress || {};
+  $('btn-hero-play').textContent =
+    item.mediaType === 'audio'
+      ? '🎵 Listen Now'
+      : wp.status === 'in_progress' && wp.percentWatched > 0
+        ? `▶ Resume (${wp.resumeLabel})`
+        : wp.status === 'completed'
+          ? '↻ Watch Again'
+          : '▶ Watch Now';
+  $('btn-hero-watchlist').textContent = item.inWatchlist ? '✓ In Watchlist' : '+ Add to Watchlist';
+
+  const pill = $('hero-progress-pill');
+  if (wp.percentWatched > 0) {
+    pill.style.display = 'inline-flex';
+    pill.textContent = wp.status === 'completed' ? '✓ WATCHED (100%)' : `${wp.percentWatched}% WATCHED · ${wp.remainingFormatted}`;
+  } else {
+    pill.style.display = 'none';
+  }
+
+  $('btn-hero-play').onclick = () => (item.mediaType === 'audio' ? playAudioItem(item) : openTheater(item));
+  $('btn-hero-watchlist').onclick = async () => {
+    const r = await api.toggleWatchlist(item.id);
+    dashboard = r.dashboard;
+    renderAll();
+    toast(r.inWatchlist ? 'Added to Watchlist' : 'Removed from Watchlist', 'ok');
+  };
+
+  $('hero-dots').innerHTML = slides
+    .map((_, i) => `<button class="hero-dot ${i === heroIndex ? 'active' : ''}" data-hdot="${i}" type="button"></button>`)
+    .join('');
+  $('hero-dots').querySelectorAll('[data-hdot]').forEach((b) =>
+    b.addEventListener('click', () => {
+      heroIndex = Number(b.dataset.hdot);
+      renderHero();
+    })
+  );
+}
+
+function renderAll() {
+  if (!dashboard) return;
+  const items = getFilteredItems();
+  const stats = dashboard.stats;
+  const prof = dashboard.profile;
+
+  // Sidebar & topbar indicators
+  const tierLabel =
+    prof.planTier === 'ascended_master'
+      ? '👑 ASCENDED MASTER'
+      : prof.planTier === 'all_access'
+        ? '✦ ALL-ACCESS PASS'
+        : 'FREE TIER';
+  $('pill-plan-tier').textContent = tierLabel;
+  $('badge-originals').textContent = String((dashboard.items || []).filter((x) => x.section === 'originals').length);
+  $('badge-watchlist').textContent = String(stats.watchlistCount);
+  $('sb-pct').textContent = `${stats.overallCompletionPercent}%`;
+  $('sb-bar').style.width = `${stats.overallCompletionPercent}%`;
+  $('sb-stats').textContent = `${stats.completedCount} watched · ${stats.inProgressCount} in progress · ${stats.totalWatchFormatted} watched`;
+
+  // Home view
+  renderHero();
+
+  const cwWrap = $('home-continue-wrap');
+  const cwRail = $('home-continue-rail');
+  if (dashboard.continueWatching.length) {
+    cwWrap.style.display = 'block';
+    cwRail.innerHTML = dashboard.continueWatching.map(renderMediaCard).join('');
+    wireCardActions(cwRail);
+  } else {
+    cwWrap.style.display = 'none';
+  }
+
+  const origRail = $('home-originals-rail');
+  origRail.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
+  wireCardActions(origRail);
+
+  const podRail = $('home-podcasts-rail');
+  podRail.innerHTML = items.filter((x) => x.section === 'podcasts' || x.section === 'audio').map(renderMediaCard).join('');
+  wireCardActions(podRail);
+
+  const wlRail = $('home-watchlist-rail');
+  if (dashboard.toWatch.length) {
+    wlRail.innerHTML = dashboard.toWatch.map(renderMediaCard).join('');
+    wireCardActions(wlRail);
+  } else {
+    wlRail.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px 0;">Your Watchlist is empty. Click "+ List" on any video, podcast, or Original to queue it here.</div>`;
+  }
+
+  // Originals Vault
+  const gOrig = $('grid-originals');
+  gOrig.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
+  wireCardActions(gOrig);
+
+  // Videos & Shorts
+  const gVid = $('grid-videos');
+  let vidItems = items.filter((x) => x.section === 'videos' || x.section === 'shorts' || x.section === 'originals');
+  if (activeVideoFilter === 'full') vidItems = vidItems.filter((x) => x.section !== 'shorts');
+  else if (activeVideoFilter === 'shorts') vidItems = vidItems.filter((x) => x.section === 'shorts');
+  else if (activeVideoFilter === 'unwatched') vidItems = vidItems.filter((x) => x.watchProgress?.status !== 'completed');
+  gVid.innerHTML = vidItems.length
+    ? vidItems.map(renderMediaCard).join('')
+    : '<div style="color:var(--muted);">No matching videos found.</div>';
+  wireCardActions(gVid);
+
+  // Podcasts
+  const gPod = $('grid-podcasts');
+  gPod.innerHTML = items.filter((x) => x.section === 'podcasts').map(renderMediaCard).join('');
+  wireCardActions(gPod);
+
+  // Audio
+  const gAud = $('grid-audio');
+  gAud.innerHTML = items.filter((x) => x.section === 'audio').map(renderMediaCard).join('');
+  wireCardActions(gAud);
+
+  // Live
+  const gLive = $('grid-live');
+  gLive.innerHTML = items.filter((x) => x.section === 'live').map(renderMediaCard).join('');
+  wireCardActions(gLive);
+
+  // My Library & Personalization Dashboard
+  $('library-stats-grid').innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">Total Time Watched</div>
+      <div class="stat-value" style="color:var(--cyan);">${esc(stats.totalWatchFormatted)}</div>
+      <div class="stat-sub">Across video, podcasts &amp; audio</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Watched &amp; Completed</div>
+      <div class="stat-value" style="color:var(--emerald);">${stats.completedCount}</div>
+      <div class="stat-sub">Of ${stats.totalCatalogCount} catalog titles</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">In Progress</div>
+      <div class="stat-value" style="color:var(--gold);">${stats.inProgressCount}</div>
+      <div class="stat-sub">Ready to resume anytime</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">To Watch (Watchlist)</div>
+      <div class="stat-value">${stats.watchlistCount}</div>
+      <div class="stat-sub">${stats.unwatchedCount} unwatched remaining</div>
+    </div>
+  `;
+  $('lib-overall-pct').textContent = `${stats.overallCompletionPercent}% (${stats.completedCount}/${stats.totalCatalogCount})`;
+  $('lib-overall-bar').style.width = `${stats.overallCompletionPercent}%`;
+
+  const gLib = $('grid-library');
+  let libList = [];
+  if (activeLibTab === 'continue') libList = dashboard.continueWatching;
+  else if (activeLibTab === 'towatch') libList = dashboard.toWatch;
+  else if (activeLibTab === 'watched') libList = dashboard.watchedHistory;
+  else if (activeLibTab === 'favorites') libList = (dashboard.items || []).filter((x) => x.isFavorite);
+
+  const emptyMsgs = {
+    continue: 'No titles in progress yet — start watching any episode or podcast to track your exact resume point.',
+    towatch: 'Your Watchlist is empty. Click "+ List" on any title to save it to watch later.',
+    watched: 'No completed titles yet. Titles auto-mark Watched at 90% or when you click ✓.',
+    favorites: 'No favorites yet. Click ♡ inside any player or the audio dock.',
+  };
+  gLib.innerHTML = libList.length
+    ? libList.map(renderMediaCard).join('')
+    : `<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">${emptyMsgs[activeLibTab]}</div>`;
+  wireCardActions(gLib);
+
+  // Billing & Profile
+  if ($('prof-name') && document.activeElement !== $('prof-name')) $('prof-name').value = prof.displayName || '';
+  if ($('prof-email') && document.activeElement !== $('prof-email')) $('prof-email').value = prof.email || '';
+  if ($('prof-tier')) $('prof-tier').value = prof.planTier || 'free';
+
+  const plansBox = $('billing-plans-grid');
+  plansBox.innerHTML = billingPlans
+    .map((p) => {
+      const isActive = prof.planTier === p.planTier;
+      return `
+        <div class="plan-card ${isActive ? 'active-tier' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="pill" style="color:${p.accent};border-color:${p.accent}55;">${esc(p.badge)}</span>
+            ${isActive ? `<span class="pill online">ACTIVE PLAN</span>` : ''}
+          </div>
+          <h3 style="margin:2px 0 0;font-size:16px;color:#fff;">${esc(p.name)}</h3>
+          <div class="plan-price">${esc(p.priceLabel)}</div>
+          <p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.5;">${esc(p.description)}</p>
+          <ul class="plan-features">${(p.features || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+          <div style="margin-top:auto;display:flex;gap:8px;">
+            <button class="btn ${isActive ? '' : 'gold'}" style="flex:1;" data-checkout-plan="${esc(p.id)}" type="button">
+              ${isActive ? 'Manage / Renew' : 'Checkout in App →'}
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  plansBox.querySelectorAll('[data-checkout-plan]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const plan = billingPlans.find((p) => p.id === btn.dataset.checkoutPlan);
+      if (!plan) return;
+      api.openCheckout({
+        url: plan.stripePaymentLink,
+        title: `Innertainment Media Billing — ${plan.name}`,
+        planTier: plan.planTier,
+      });
+    })
+  );
+}
+
+/* --------------------------------------------------------------------------
+   CINEMA THEATER PLAYER (YouTube IFrame API + Real Second-by-Second Tracking)
+   -------------------------------------------------------------------------- */
+function loadYouTubeIframeApi() {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (ytApiReadyPromise) return ytApiReadyPromise;
+  ytApiReadyPromise = new Promise((resolve) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prev === 'function') prev();
+      resolve(window.YT);
+    };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => resolve(null);
+    document.head.appendChild(s);
+    setTimeout(() => resolve(window.YT || null), 5000);
+  });
+  return ytApiReadyPromise;
+}
+
+function updateTheaterMetaUi(item) {
+  if (!item) return;
+  const wp = item.watchProgress || { positionSeconds: 0, durationSeconds: item.durationSeconds || 0, percentWatched: 0, remainingFormatted: '' };
+  $('th-badge').textContent = item.badge || 'STREAM';
+  $('th-title').textContent = item.title;
+  $('th-sub').textContent = `${item.subtitle} · ${item.duration}`;
+  $('th-desc').textContent = item.description;
+  $('th-progress-text').textContent = `Watched: ${fmtTime(wp.positionSeconds)} / ${fmtTime(wp.durationSeconds || item.durationSeconds)} (${wp.percentWatched}%)`;
+  $('th-remaining-text').textContent = wp.status === 'completed' ? '✓ Completed' : wp.remainingFormatted;
+  $('th-progress-fill').style.width = `${wp.percentWatched}%`;
+  $('btn-th-watchlist').textContent = item.inWatchlist ? '✓ In Watchlist' : '+ Watchlist';
+  $('btn-th-fav').textContent = item.isFavorite ? '♥ Favorited' : '♡ Favorite';
+  $('btn-th-complete').textContent = wp.status === 'completed' ? '✓ Watched' : '✓ Mark Watched';
+  $('btn-th-unlock').style.display = item.hasAccess ? 'none' : 'inline-flex';
+  $('btn-th-yt').style.display = item.youtubeUrl ? 'inline-flex' : 'none';
+}
+
+async function openTheater(item) {
+  closeTheater(false);
+  activeTheaterItem = item;
+  lastRecordedPos = item.watchProgress?.positionSeconds || 0;
+  updateTheaterMetaUi(item);
+  $('theater-modal').classList.add('open');
+
+  // Pause audio dock if video opens
+  if (!audioEl.paused) {
+    audioEl.pause();
+    $('dock-play').textContent = '▶ Play';
+  }
+
+  const stage = $('theater-stage');
+  stage.innerHTML = `<div id="yt-player-mount" style="width:100%;height:100%;"></div>`;
+
+  if (item.youtubeId) {
+    const startSec =
+      item.watchProgress?.status === 'completed' ? 0 : Math.max(0, Number(item.watchProgress?.positionSeconds || 0));
+    const YT = await loadYouTubeIframeApi();
+    if (YT?.Player) {
+      ytPlayer = new YT.Player('yt-player-mount', {
+        videoId: item.youtubeId,
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          autoplay: 1,
+          rel: 0,
+          modestbranding: 1,
+          start: startSec,
+        },
+        events: {
+          onStateChange: async (ev) => {
+            if (ev.data === YT.PlayerState.ENDED && activeTheaterItem) {
+              const dur = Math.round(ytPlayer.getDuration?.() || activeTheaterItem.durationSeconds || 60);
+              dashboard = await api.markCompleted(activeTheaterItem.id, dur);
+              activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+              updateTheaterMetaUi(activeTheaterItem);
+              renderAll();
+              toast(`Completed "${activeTheaterItem.title}" ✓`, 'ok');
+            }
+          },
+        },
+      });
+
+      ytPollTimer = setInterval(async () => {
+        if (!ytPlayer || !activeTheaterItem || typeof ytPlayer.getCurrentTime !== 'function') return;
+        const state = ytPlayer.getPlayerState?.();
+        if (state !== 1) return; // Playing only
+        const cur = Math.floor(ytPlayer.getCurrentTime() || 0);
+        const dur = Math.floor(ytPlayer.getDuration?.() || activeTheaterItem.durationSeconds || 0);
+        const delta = cur > lastRecordedPos ? Math.min(10, cur - lastRecordedPos) : 3;
+        lastRecordedPos = cur;
+        dashboard = await api.recordProgress({
+          itemId: activeTheaterItem.id,
+          positionSeconds: cur,
+          durationSeconds: dur,
+          deltaSeconds: delta,
+        });
+        activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+        updateTheaterMetaUi(activeTheaterItem);
+        renderAll();
+      }, 3000);
+    } else {
+      stage.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.youtubeId)}?autoplay=1&rel=0&start=${startSec}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
+    }
+  }
+}
+
+function closeTheater(hideModal = true) {
+  if (ytPollTimer) {
+    clearInterval(ytPollTimer);
+    ytPollTimer = null;
+  }
+  if (ytPlayer) {
+    try { ytPlayer.destroy(); } catch { /* ignore */ }
+    ytPlayer = null;
+  }
+  $('theater-stage').innerHTML = '';
+  activeTheaterItem = null;
+  if (hideModal) $('theater-modal').classList.remove('open');
+}
+
+/* --------------------------------------------------------------------------
+   PERSISTENT AUDIO DOCK (Kav Ticket & Studio Masters)
+   -------------------------------------------------------------------------- */
+function playAudioItem(item) {
+  activeAudioItem = item;
+  $('dock-cover').src = item.thumbnail;
+  $('dock-title').textContent = item.title;
+  $('dock-artist').textContent = item.subtitle;
+  $('dock-fav').textContent = item.isFavorite ? '♥' : '♡';
+
+  const targetSrc = item.audioUrl || item.remoteAudioUrl;
+  if (audioEl.dataset.itemId !== item.id) {
+    audioEl.src = targetSrc;
+    audioEl.dataset.itemId = item.id;
+    const resume = item.watchProgress?.status === 'completed' ? 0 : item.watchProgress?.positionSeconds || 0;
+    audioEl.currentTime = resume;
+    lastAudioSavedPos = resume;
+  }
+  audioEl.play().catch(() => {});
+  $('dock-play').textContent = '⏸ Pause';
+}
+
+function initAudioDock() {
+  audioEl.volume = 0.9;
+  const defaultTrack = (dashboard?.items || []).find((x) => x.mediaType === 'audio');
+  if (defaultTrack) {
+    activeAudioItem = defaultTrack;
+    audioEl.src = defaultTrack.audioUrl;
+    audioEl.dataset.itemId = defaultTrack.id;
+    $('dock-cover').src = defaultTrack.thumbnail;
+    $('dock-title').textContent = defaultTrack.title;
+    $('dock-artist').textContent = defaultTrack.subtitle;
+    $('dock-fav').textContent = defaultTrack.isFavorite ? '♥' : '♡';
+  }
+
+  $('dock-play').addEventListener('click', () => {
+    if (!activeAudioItem) return;
+    if (audioEl.paused) {
+      audioEl.play().catch(() => {});
+      $('dock-play').textContent = '⏸ Pause';
+    } else {
+      audioEl.pause();
+      $('dock-play').textContent = '▶ Play';
+    }
+  });
+  $('dock-back15').addEventListener('click', () => (audioEl.currentTime = Math.max(0, audioEl.currentTime - 15)));
+  $('dock-fwd15').addEventListener('click', () => (audioEl.currentTime = Math.min(audioEl.duration || 126, audioEl.currentTime + 15)));
+  $('dock-scrub').addEventListener('input', (e) => {
+    if (audioEl.duration) audioEl.currentTime = (Number(e.target.value) / 100) * audioEl.duration;
+  });
+  $('dock-vol').addEventListener('input', (e) => (audioEl.volume = Number(e.target.value)));
+  $('dock-fav').addEventListener('click', async () => {
+    if (!activeAudioItem) return;
+    const r = await api.toggleFavorite(activeAudioItem.id);
+    dashboard = r.dashboard;
+    activeAudioItem = dashboard.items.find((x) => x.id === activeAudioItem.id) || activeAudioItem;
+    $('dock-fav').textContent = r.isFavorite ? '♥' : '♡';
+    renderAll();
+  });
+
+  audioEl.addEventListener('timeupdate', async () => {
+    const cur = audioEl.currentTime || 0;
+    const dur = audioEl.duration || activeAudioItem?.durationSeconds || 126;
+    $('dock-cur').textContent = fmtTime(cur);
+    $('dock-dur').textContent = fmtTime(dur);
+    $('dock-scrub').value = String(dur > 0 ? Math.min(100, Math.round((cur / dur) * 100)) : 0);
+
+    if (activeAudioItem && Math.abs(cur - lastAudioSavedPos) >= 4) {
+      const delta = cur > lastAudioSavedPos ? Math.min(10, cur - lastAudioSavedPos) : 4;
+      lastAudioSavedPos = cur;
+      dashboard = await api.recordProgress({
+        itemId: activeAudioItem.id,
+        positionSeconds: cur,
+        durationSeconds: dur,
+        deltaSeconds: delta,
+      });
+      renderAll();
+    }
+  });
+
+  audioEl.addEventListener('ended', async () => {
+    $('dock-play').textContent = '▶ Play';
+    if (activeAudioItem) {
+      dashboard = await api.markCompleted(activeAudioItem.id, audioEl.duration || activeAudioItem.durationSeconds);
+      renderAll();
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   IN-APP BILLING & ACCOUNT PORTAL WEBVIEW
+   -------------------------------------------------------------------------- */
+function mountBillingPortal(url) {
+  const host = $('billing-webview-host');
+  if (!host) return;
+  if (!billingWebview) {
+    host.innerHTML = '';
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', 'persist:innertainment-member');
+    wv.setAttribute('src', url);
+    wv.setAttribute('allowpopups', 'true');
+    wv.style.width = '100%';
+    wv.style.height = '100%';
+    host.appendChild(wv);
+    billingWebview = wv;
+  } else if (url) {
+    billingWebview.loadURL(url);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   IN-APP AUTO-UPDATER
+   -------------------------------------------------------------------------- */
+function initAppUpdaterUi(currentVersion) {
+  const btn = $('btn-app-update');
+  if (!btn || !api.updater) return;
+  let pending = null;
+  let busy = false;
+  btn.textContent = `v${currentVersion} · ↻ Updates`;
+
+  api.updater.onProgress((p) => {
+    if (p.phase === 'downloading') btn.textContent = `⬇️ ${p.percent || 0}%...`;
+    else if (p.phase === 'verified') btn.textContent = '✓ Installing...';
+  });
+
+  async function runCheck(silent = false) {
+    if (busy) return;
+    busy = true;
+    if (!silent) btn.textContent = '↻ Checking...';
+    const r = await api.updater.checkForUpdates();
+    busy = false;
+    if (!r?.ok) {
+      btn.textContent = `v${currentVersion} · ↻ Updates`;
+      if (!silent) toast(r?.error || 'Could not check for updates', 'err');
+      return;
+    }
+    if (r.updateAvailable) {
+      pending = r;
+      btn.className = 'btn sm gold';
+      btn.textContent = `⬇️ Update v${r.latestVersion}`;
+      toast(`Innertainment Media v${r.latestVersion} is ready! Click "Update v${r.latestVersion}" in the top bar.`, 'ok');
+    } else {
+      pending = null;
+      btn.className = 'btn sm';
+      btn.textContent = `v${currentVersion} · ✓ Latest`;
+      if (!silent) toast(`Innertainment Media v${currentVersion} is up to date!`, 'ok');
+    }
+  }
+
+  btn.addEventListener('click', async () => {
+    if (busy) return;
+    if (pending) {
+      if (!confirm(`Download and install Innertainment Media v${pending.latestVersion} now?\n\nThe app will upgrade silently and restart automatically.`)) {
+        return;
+      }
+      busy = true;
+      btn.textContent = '⬇️ Starting...';
+      const r = await api.updater.downloadAndInstall();
+      busy = false;
+      if (!r?.ok) {
+        btn.textContent = `⬇️ Update v${pending.latestVersion}`;
+        toast(r?.error || 'Update failed', 'err');
+      } else if (r.restarting) {
+        toast('Verified update downloaded — installing & restarting now!', 'ok');
+      }
+      return;
+    }
+    await runCheck(false);
+  });
+
+  setTimeout(() => runCheck(true), 4500);
+}
+
+/* --------------------------------------------------------------------------
+   BOOT & EVENT BINDINGS
+   -------------------------------------------------------------------------- */
+function bindEvents() {
+  document.querySelectorAll('.nav-item').forEach((b) =>
+    b.addEventListener('click', () => switchView(b.dataset.view))
+  );
+  document.querySelectorAll('[data-jump]').forEach((b) =>
+    b.addEventListener('click', () => switchView(b.dataset.jump))
+  );
+  $('btn-top-billing').addEventListener('click', () => switchView('billing'));
+  $('btn-retry-online').addEventListener('click', () => checkConnectivity(true));
+  $('btn-open-yt-channel').addEventListener('click', () => api.openExternal('https://www.youtube.com/@Innertainment-Media'));
+  $('btn-open-web-account').addEventListener('click', () => api.openExternal(`${siteOrigin}/account`));
+  $('btn-buy-automaton').addEventListener('click', () => {
+    const plan = billingPlans.find((p) => p.id === 'kav-ticket-automaton-master');
+    if (plan) api.openCheckout({ url: plan.stripePaymentLink, title: plan.name, planTier: plan.planTier });
+  });
+
+  $('global-search').addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    if (searchQuery.trim() && activeView === 'home') switchView('videos');
+    else renderAll();
+  });
+
+  document.querySelectorAll('[data-vfilter]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeVideoFilter = b.dataset.vfilter;
+      document.querySelectorAll('[data-vfilter]').forEach((x) => x.classList.toggle('active', x === b));
+      renderAll();
+    })
+  );
+
+  document.querySelectorAll('[data-libtab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeLibTab = b.dataset.libtab;
+      document.querySelectorAll('[data-libtab]').forEach((x) => x.classList.toggle('active', x === b));
+      renderAll();
+    })
+  );
+
+  // Theater modal actions
+  $('btn-th-close').addEventListener('click', () => closeTheater(true));
+  $('theater-modal').addEventListener('click', (e) => {
+    if (e.target === $('theater-modal')) closeTheater(true);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('theater-modal').classList.contains('open')) closeTheater(true);
+  });
+  $('btn-th-watchlist').addEventListener('click', async () => {
+    if (!activeTheaterItem) return;
+    const r = await api.toggleWatchlist(activeTheaterItem.id);
+    dashboard = r.dashboard;
+    activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+    updateTheaterMetaUi(activeTheaterItem);
+    renderAll();
+    toast(r.inWatchlist ? 'Added to Watchlist' : 'Removed from Watchlist', 'ok');
+  });
+  $('btn-th-complete').addEventListener('click', async () => {
+    if (!activeTheaterItem) return;
+    dashboard = await api.markCompleted(activeTheaterItem.id, activeTheaterItem.durationSeconds);
+    activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+    updateTheaterMetaUi(activeTheaterItem);
+    renderAll();
+    toast(`Marked "${activeTheaterItem.title}" as Watched ✓`, 'ok');
+  });
+  $('btn-th-reset').addEventListener('click', async () => {
+    if (!activeTheaterItem) return;
+    dashboard = await api.resetProgress(activeTheaterItem.id);
+    activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+    lastRecordedPos = 0;
+    if (ytPlayer?.seekTo) ytPlayer.seekTo(0, true);
+    updateTheaterMetaUi(activeTheaterItem);
+    renderAll();
+    toast('Watch progress reset to 0:00', 'info');
+  });
+  $('btn-th-fav').addEventListener('click', async () => {
+    if (!activeTheaterItem) return;
+    const r = await api.toggleFavorite(activeTheaterItem.id);
+    dashboard = r.dashboard;
+    activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+    updateTheaterMetaUi(activeTheaterItem);
+    renderAll();
+  });
+  $('btn-th-unlock').addEventListener('click', () => {
+    if (!activeTheaterItem) return;
+    const plan =
+      activeTheaterItem.access === 'ppv'
+        ? billingPlans.find((p) => p.id === 'individual-watch-token-72h')
+        : billingPlans.find((p) => p.id === 'innertainment-streaming-all-access');
+    if (plan) {
+      api.openCheckout({
+        url: plan.stripePaymentLink,
+        title: `Unlock ${activeTheaterItem.title}`,
+        planTier: plan.planTier,
+        itemId: activeTheaterItem.id,
+      });
+    }
+  });
+  $('btn-th-yt').addEventListener('click', () => {
+    if (activeTheaterItem?.youtubeUrl) api.openExternal(activeTheaterItem.youtubeUrl);
+  });
+
+  // Billing portal & profile controls
+  $('btn-save-profile').addEventListener('click', async () => {
+    dashboard = await api.updateProfile({
+      displayName: $('prof-name').value.trim(),
+      email: $('prof-email').value.trim(),
+      planTier: $('prof-tier').value,
+    });
+    renderAll();
+    toast('Saved your Innertainment Media profile & tier!', 'ok');
+  });
+  $('btn-portal-account').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/account`));
+  $('btn-portal-login').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/login`));
+  $('btn-portal-reload').addEventListener('click', () => billingWebview?.reload());
+
+  api.onBillingUpdated((ev) => {
+    if (ev?.dashboard) {
+      dashboard = ev.dashboard;
+      renderAll();
+      toast('Billing confirmed! Your Innertainment Media access has been unlocked.', 'ok');
+    }
+  });
+
+  window.addEventListener('online', () => checkConnectivity(true));
+  window.addEventListener('offline', () => checkConnectivity(false));
+}
+
+async function boot() {
+  bindEvents();
+  const data = await api.getBootstrap();
+  siteOrigin = data.siteOrigin || siteOrigin;
+  billingPlans = data.billingPlans || [];
+  dashboard = data.dashboard;
+
+  initAudioDock();
+  initAppUpdaterUi(data.appVersion || '1.0.0');
+  renderAll();
+  await checkConnectivity(false);
+
+  // Subtle hero auto-rotate every 9s when on Home
+  heroTimer = setInterval(() => {
+    if (activeView === 'home' && !$('theater-modal').classList.contains('open')) {
+      heroIndex++;
+      renderHero();
+    }
+  }, 9000);
+}
+
+boot();

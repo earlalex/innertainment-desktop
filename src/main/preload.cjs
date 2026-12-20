@@ -1,0 +1,43 @@
+/**
+ * src/main/preload.cjs — Innertainment Media Desktop Secure Bridge
+ */
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('innertainmentApp', {
+  getBootstrap: () => ipcRenderer.invoke('app:bootstrap'),
+  checkConnection: () => ipcRenderer.invoke('net:check'),
+
+  // Watch Progress, Continue Watching, Watchlist & Profile
+  getDashboard: () => ipcRenderer.invoke('library:dashboard'),
+  recordProgress: (payload) => ipcRenderer.invoke('library:record-progress', payload),
+  markCompleted: (itemId, durationSeconds) =>
+    ipcRenderer.invoke('library:mark-completed', { itemId, durationSeconds }),
+  resetProgress: (itemId) => ipcRenderer.invoke('library:reset-progress', itemId),
+  toggleWatchlist: (itemId) => ipcRenderer.invoke('library:toggle-watchlist', itemId),
+  toggleFavorite: (itemId) => ipcRenderer.invoke('library:toggle-favorite', itemId),
+  updateProfile: (patch) => ipcRenderer.invoke('library:update-profile', patch),
+  unlockToken: (itemId, hours = 72) => ipcRenderer.invoke('library:unlock-token', { itemId, hours }),
+
+  // In-App Billing & Stripe Checkout
+  openCheckout: (payload) => ipcRenderer.invoke('billing:open-checkout', payload),
+  onBillingUpdated: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('billing:updated', handler);
+    return () => ipcRenderer.removeListener('billing:updated', handler);
+  },
+
+  // Built-in In-App Auto-Updater
+  updater: {
+    getStatus: () => ipcRenderer.invoke('updater:status'),
+    checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+    downloadAndInstall: () => ipcRenderer.invoke('updater:download-install'),
+    onProgress: (cb) => {
+      const handler = (_e, data) => cb(data);
+      ipcRenderer.on('updater:progress', handler);
+      return () => ipcRenderer.removeListener('updater:progress', handler);
+    },
+  },
+
+  openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
+});

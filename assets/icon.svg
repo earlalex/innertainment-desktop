@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D1119"/>
+      <stop offset="100%" stop-color="#04060A"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2B84B"/>
+      <stop offset="50%" stop-color="#E6EDF7"/>
+      <stop offset="100%" stop-color="#2CE6E6"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#D7E2F0"/>
+      <stop offset="100%" stop-color="#8FA3BD"/>
+    </linearGradient>
+    <linearGradient id="playCyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2CE6E6"/>
+      <stop offset="100%" stop-color="#F2B84B"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="484" height="484" rx="108" fill="url(#bg)" stroke="url(#rim)" stroke-width="14"/>
+  <rect x="40" y="40" width="432" height="432" rx="84" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3"/>
+  <!-- Top & bottom cinema hairlines matching Innertainment Media wordmark -->
+  <line x1="92" y1="118" x2="420" y2="118" stroke="url(#silver)" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+  <line x1="92" y1="394" x2="420" y2="394" stroke="url(#silver)" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+  <!-- Stylized IM monogram + cinema play prism -->
+  <path d="M114 166 H156 V346 H114 Z" fill="url(#silver)" rx="4"/>
+  <path d="M188 346 V166 H232 L292 270 L352 166 H396 V346 H354 V234 L292 338 L230 234 V346 Z" fill="url(#silver)"/>
+  <!-- Cinema Play Triangle accent badge -->
+  <circle cx="386" cy="368" r="46" fill="#070A10" stroke="url(#playCyan)" stroke-width="7"/>
+  <polygon points="374,348 410,368 374,388" fill="url(#playCyan)"/>
+</svg>

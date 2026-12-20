@@ -1,0 +1,286 @@
+/**
+ * src/core/library-store.mjs
+ *
+ * ProtectJS v3.1-encapsulated Viewer Personalization & Watch Progress Store:
+ *  - Second-by-second playback position, % watched, total watch time, and completion detection
+ *  - Continue Watching rail, Watchlist ("To Watch / My List"), Watched History & Favorites
+ *  - Active member profile, subscription tier & 72-hour IP-bound Watch Token ledger
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import __Protect__ from '../../vendor/protectjs/protect.esm.js';
+import { formatDuration, formatWatchTimeHuman } from './catalog.mjs';
+
+function buildDefaultState() {
+  return {
+    schema: 'innertainment-library/v1',
+    profile: {
+      displayName: 'Innertainment Member',
+      email: '',
+      planTier: 'free', // 'free' | 'all_access' | 'ascended_master'
+      unlockedTokens: {}, // itemId -> { unlockedAt, expiresAt }
+    },
+    progress: {}, // itemId -> { positionSeconds, durationSeconds, percentWatched, status, lastWatchedAt, completedAt, playCount, totalTimeWatchedSeconds }
+    watchlist: ['im-dfect-prologue', 'im-podcast-ascension-s1e1', 'im-dfect-s1e1'],
+    favorites: ['im-audio-kav-automaton'],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export const LibraryStore = __Protect__(
+  true,
+  class LibraryStore {
+    constructor(dataDir) {
+      this.dataDir = dataDir;
+      this.filePath = path.join(dataDir, 'viewer-library.json');
+      this.__state = buildDefaultState();
+      this.__load();
+    }
+
+    __load() {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      if (fs.existsSync(this.filePath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+          const def = buildDefaultState();
+          this.__state = {
+            ...def,
+            ...parsed,
+            profile: { ...def.profile, ...(parsed.profile || {}) },
+            progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
+            watchlist: Array.isArray(parsed.watchlist) ? parsed.watchlist : def.watchlist,
+            favorites: Array.isArray(parsed.favorites) ? parsed.favorites : def.favorites,
+          };
+        } catch {
+          this.__state = buildDefaultState();
+        }
+      } else {
+        this.__save();
+      }
+    }
+
+    __save() {
+      this.__state.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.filePath, JSON.stringify(this.__state, null, 2), 'utf8');
+    }
+
+    getState() {
+      return structuredClone(this.__state);
+    }
+
+    getProfile() {
+      return structuredClone(this.__state.profile);
+    }
+
+    updateProfile(patch = {}) {
+      const p = this.__state.profile;
+      if (typeof patch.displayName === 'string' && patch.displayName.trim()) {
+        p.displayName = patch.displayName.trim();
+      }
+      if (typeof patch.email === 'string') {
+        p.email = patch.email.trim();
+      }
+      if (['free', 'all_access', 'ascended_master'].includes(patch.planTier)) {
+        p.planTier = patch.planTier;
+      }
+      this.__save();
+      return this.getProfile();
+    }
+
+    unlockWatchToken(itemId, hours = 72) {
+      if (!itemId) return { ok: false, error: 'Missing itemId' };
+      const now = Date.now();
+      const expiresAt = new Date(now + Math.max(1, Number(hours) || 72) * 3600 * 1000).toISOString();
+      this.__state.profile.unlockedTokens[itemId] = {
+        unlockedAt: new Date(now).toISOString(),
+        expiresAt,
+      };
+      this.__save();
+      return { ok: true, itemId, expiresAt };
+    }
+
+    hasActiveAccess(item) {
+      if (!item || item.access === 'free') return true;
+      const tier = this.__state.profile.planTier;
+      if (tier === 'ascended_master' || tier === 'all_access') return true;
+      const tok = this.__state.profile.unlockedTokens?.[item.id];
+      if (tok && Date.parse(tok.expiresAt) > Date.now()) return true;
+      return false;
+    }
+
+    recordProgress({ itemId, positionSeconds = 0, durationSeconds = 0, deltaSeconds = 0 }) {
+      if (!itemId) return null;
+      const prev = this.__state.progress[itemId] || {
+        positionSeconds: 0,
+        durationSeconds: 0,
+        percentWatched: 0,
+        status: 'unwatched',
+        lastWatchedAt: null,
+        completedAt: null,
+        playCount: 0,
+        totalTimeWatchedSeconds: 0,
+      };
+
+      const dur = Math.max(0, Number(durationSeconds) || prev.durationSeconds || 0);
+      const pos = Math.max(0, Math.min(dur || Number.MAX_SAFE_INTEGER, Number(positionSeconds) || 0));
+      const delta = Math.max(0, Math.min(300, Number(deltaSeconds) || 0));
+      const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : prev.percentWatched;
+      const nowIso = new Date().toISOString();
+
+      const completedNow = dur > 0 && (pct >= 90 || (dur - pos) <= 10);
+      const nextStatus = completedNow ? 'completed' : pos > 0 || prev.status === 'in_progress' ? 'in_progress' : 'unwatched';
+
+      const next = {
+        positionSeconds: completedNow ? dur : Math.round(pos),
+        durationSeconds: Math.round(dur),
+        percentWatched: completedNow ? 100 : pct,
+        status: nextStatus,
+        lastWatchedAt: nowIso,
+        completedAt: completedNow ? prev.completedAt || nowIso : prev.completedAt,
+        playCount: prev.playCount === 0 ? 1 : prev.playCount,
+        totalTimeWatchedSeconds: Math.round((prev.totalTimeWatchedSeconds || 0) + delta),
+      };
+
+      this.__state.progress[itemId] = next;
+      this.__save();
+      return structuredClone(next);
+    }
+
+    markCompleted(itemId, durationSeconds = 0) {
+      if (!itemId) return null;
+      const prev = this.__state.progress[itemId] || {};
+      const dur = Math.max(0, Number(durationSeconds) || prev.durationSeconds || 60);
+      const nowIso = new Date().toISOString();
+      const added = Math.max(0, dur - (prev.positionSeconds || 0));
+      const next = {
+        positionSeconds: dur,
+        durationSeconds: dur,
+        percentWatched: 100,
+        status: 'completed',
+        lastWatchedAt: nowIso,
+        completedAt: nowIso,
+        playCount: (prev.playCount || 0) + 1,
+        totalTimeWatchedSeconds: Math.round((prev.totalTimeWatchedSeconds || 0) + added),
+      };
+      this.__state.progress[itemId] = next;
+      this.__save();
+      return structuredClone(next);
+    }
+
+    resetProgress(itemId) {
+      if (!itemId) return false;
+      delete this.__state.progress[itemId];
+      this.__save();
+      return true;
+    }
+
+    toggleWatchlist(itemId) {
+      if (!itemId) return { inWatchlist: false, watchlist: [...this.__state.watchlist] };
+      const idx = this.__state.watchlist.indexOf(itemId);
+      let inWatchlist = false;
+      if (idx >= 0) {
+        this.__state.watchlist.splice(idx, 1);
+      } else {
+        this.__state.watchlist.unshift(itemId);
+        inWatchlist = true;
+      }
+      this.__save();
+      return { inWatchlist, watchlist: [...this.__state.watchlist] };
+    }
+
+    toggleFavorite(itemId) {
+      if (!itemId) return { isFavorite: false, favorites: [...this.__state.favorites] };
+      const idx = this.__state.favorites.indexOf(itemId);
+      let isFavorite = false;
+      if (idx >= 0) {
+        this.__state.favorites.splice(idx, 1);
+      } else {
+        this.__state.favorites.unshift(itemId);
+        isFavorite = true;
+      }
+      this.__save();
+      return { isFavorite, favorites: [...this.__state.favorites] };
+    }
+
+    buildPersonalizedDashboard(catalogItems = []) {
+      const byId = new Map(catalogItems.map((it) => [it.id, it]));
+      const watchSet = new Set(this.__state.watchlist);
+      const favSet = new Set(this.__state.favorites);
+
+      let totalWatchSeconds = 0;
+      let completedCount = 0;
+      let inProgressCount = 0;
+
+      const enriched = catalogItems.map((item) => {
+        const p = this.__state.progress[item.id] || null;
+        const dur = p?.durationSeconds || item.durationSeconds || 0;
+        const pos = p?.positionSeconds || 0;
+        const pct = p?.percentWatched || 0;
+        const status = p?.status || 'unwatched';
+        if (p?.totalTimeWatchedSeconds) totalWatchSeconds += p.totalTimeWatchedSeconds;
+        if (status === 'completed') completedCount++;
+        else if (status === 'in_progress' && pct > 0) inProgressCount++;
+
+        const remainingSeconds = Math.max(0, dur - pos);
+        return {
+          ...item,
+          hasAccess: this.hasActiveAccess(item),
+          inWatchlist: watchSet.has(item.id),
+          isFavorite: favSet.has(item.id),
+          watchProgress: {
+            positionSeconds: pos,
+            durationSeconds: dur,
+            percentWatched: pct,
+            status,
+            remainingSeconds,
+            remainingFormatted: remainingSeconds > 0 ? `${formatWatchTimeHuman(remainingSeconds)} left` : 'Completed',
+            resumeLabel: pos > 0 ? formatDuration(pos) : '0:00',
+            lastWatchedAt: p?.lastWatchedAt || null,
+            completedAt: p?.completedAt || null,
+            totalTimeWatchedSeconds: p?.totalTimeWatchedSeconds || 0,
+          },
+        };
+      });
+
+      const continueWatching = enriched
+        .filter((it) => it.watchProgress.status === 'in_progress' && it.watchProgress.percentWatched > 0)
+        .sort((a, b) => Date.parse(b.watchProgress.lastWatchedAt || 0) - Date.parse(a.watchProgress.lastWatchedAt || 0));
+
+      const watchedHistory = enriched
+        .filter((it) => it.watchProgress.status === 'completed')
+        .sort(
+          (a, b) =>
+            Date.parse(b.watchProgress.completedAt || b.watchProgress.lastWatchedAt || 0) -
+            Date.parse(a.watchProgress.completedAt || a.watchProgress.lastWatchedAt || 0)
+        );
+
+      const toWatch = this.__state.watchlist
+        .map((id) => enriched.find((x) => x.id === id))
+        .filter(Boolean);
+
+      const totalCatalogCount = catalogItems.length;
+      const overallCompletionPercent =
+        totalCatalogCount > 0 ? Math.round((completedCount / totalCatalogCount) * 100) : 0;
+
+      return {
+        profile: this.getProfile(),
+        stats: {
+          totalWatchSeconds,
+          totalWatchFormatted: formatWatchTimeHuman(totalWatchSeconds),
+          completedCount,
+          inProgressCount,
+          watchlistCount: toWatch.length,
+          unwatchedCount: Math.max(0, totalCatalogCount - completedCount - inProgressCount),
+          totalCatalogCount,
+          overallCompletionPercent,
+        },
+        continueWatching,
+        toWatch,
+        watchedHistory,
+        items: enriched,
+      };
+    }
+  },
+  { mode: 'fast' }
+);

@@ -1,0 +1,209 @@
+/**
+ * src/main/main.mjs — Innertainment Media Desktop (Streaming, Podcasts, Audio & Billing)
+ * Built on Electron + ProtectJS v3.1 + Native GitHub Releases Auto-Updater.
+ */
+
+import { app, BrowserWindow, ipcMain, shell, nativeImage } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { VERSION as PROTECT_VERSION } from '../../vendor/protectjs/protect.esm.js';
+import { SITE_ORIGIN, BILLING_PLANS, buildEntertainmentCatalog } from '../core/catalog.mjs';
+import { LibraryStore } from '../core/library-store.mjs';
+import { UpdaterService } from '../services/updater-service.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const APP_ROOT = path.resolve(__dirname, '..', '..');
+
+let mainWindow = null;
+let library = null;
+let updater = null;
+let catalog = [];
+
+function initServices() {
+  const dataDir = path.join(app.getPath('userData'), 'innertainment-media-desktop');
+  fs.mkdirSync(dataDir, { recursive: true });
+  library = new LibraryStore(dataDir);
+  catalog = buildEntertainmentCatalog();
+  updater = new UpdaterService({
+    owner: 'earlalex',
+    repo: 'innertainment-desktop',
+    productName: 'Innertainment Media',
+    currentVersion: app.getVersion(),
+  });
+}
+
+function getAppIcon() {
+  const iconPath = path.join(APP_ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  return fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+}
+
+function createWindow() {
+  const appIcon = getAppIcon();
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1020,
+    minHeight: 680,
+    backgroundColor: '#05070B',
+    title: 'Innertainment Media — Streaming, Podcasts & Audio',
+    icon: appIcon,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+      sandbox: false,
+    },
+  });
+  if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
+
+  mainWindow.loadFile(path.join(APP_ROOT, 'src', 'renderer', 'index.html'));
+}
+
+function openCheckoutWindow({ url, title = 'Innertainment Media — Secure Billing', planTier = '', itemId = '' }) {
+  if (!/^https?:\/\//i.test(String(url || ''))) {
+    return { ok: false, error: 'Invalid checkout URL' };
+  }
+  const win = new BrowserWindow({
+    width: 980,
+    height: 780,
+    parent: mainWindow || undefined,
+    backgroundColor: '#080B10',
+    title,
+    icon: getAppIcon(),
+    webPreferences: {
+      partition: 'persist:innertainment-member',
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  win.loadURL(url);
+
+  const handleNav = (navUrl) => {
+    // Detect return from Stripe Checkout to innertainment.media success route
+    if (/innertainment\.media.*(success|checkout_success|thank|session_id=)/i.test(String(navUrl || ''))) {
+      if (planTier === 'all_access' || planTier === 'ascended_master') {
+        library.updateProfile({ planTier });
+      } else if (planTier === 'token_72h' && itemId) {
+        library.unlockWatchToken(itemId, 72);
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('billing:updated', {
+          planTier,
+          itemId,
+          dashboard: library.buildPersonalizedDashboard(catalog),
+        });
+      }
+    }
+  };
+  win.webContents.on('did-navigate', (_e, navUrl) => handleNav(navUrl));
+  win.webContents.on('did-redirect-navigation', (_e, navUrl) => handleNav(navUrl));
+  return { ok: true };
+}
+
+function registerIpc() {
+  ipcMain.handle('app:bootstrap', () => ({
+    appVersion: app.getVersion(),
+    protectVersion: PROTECT_VERSION,
+    siteOrigin: SITE_ORIGIN,
+    billingPlans: BILLING_PLANS,
+    dashboard: library.buildPersonalizedDashboard(catalog),
+  }));
+
+  ipcMain.handle('net:check', async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(`${SITE_ORIGIN}/api/public-config`, { signal: controller.signal });
+      clearTimeout(timer);
+      let publicConfig = null;
+      if (res.ok) {
+        try { publicConfig = await res.json(); } catch { /* ignore */ }
+      }
+      return { ok: true, online: true, status: res.status, siteOrigin: SITE_ORIGIN, publicConfig };
+    } catch (err) {
+      return { ok: false, online: false, error: err.message || 'Offline' };
+    }
+  });
+
+  // Personalization, Watch Progress & Watchlist IPC
+  ipcMain.handle('library:dashboard', () => library.buildPersonalizedDashboard(catalog));
+  ipcMain.handle('library:record-progress', (_e, payload) => {
+    library.recordProgress(payload || {});
+    return library.buildPersonalizedDashboard(catalog);
+  });
+  ipcMain.handle('library:mark-completed', (_e, { itemId, durationSeconds }) => {
+    library.markCompleted(itemId, durationSeconds);
+    return library.buildPersonalizedDashboard(catalog);
+  });
+  ipcMain.handle('library:reset-progress', (_e, itemId) => {
+    library.resetProgress(itemId);
+    return library.buildPersonalizedDashboard(catalog);
+  });
+  ipcMain.handle('library:toggle-watchlist', (_e, itemId) => {
+    const r = library.toggleWatchlist(itemId);
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('library:toggle-favorite', (_e, itemId) => {
+    const r = library.toggleFavorite(itemId);
+    return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('library:update-profile', (_e, patch) => {
+    library.updateProfile(patch || {});
+    return library.buildPersonalizedDashboard(catalog);
+  });
+  ipcMain.handle('library:unlock-token', (_e, { itemId, hours }) => {
+    library.unlockWatchToken(itemId, hours || 72);
+    return library.buildPersonalizedDashboard(catalog);
+  });
+
+  // In-App Secure Billing Checkout Window
+  ipcMain.handle('billing:open-checkout', (_e, payload) => openCheckoutWindow(payload || {}));
+
+  // Built-in In-App Auto-Updater
+  ipcMain.handle('updater:status', () => updater.getStatus());
+  ipcMain.handle('updater:check', async () => {
+    try { return await updater.checkForUpdates(); } catch (err) { return { ok: false, error: err.message }; }
+  });
+  ipcMain.handle('updater:download-install', async () => {
+    try {
+      const dl = await updater.downloadUpdate((progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('updater:progress', progress);
+        }
+      });
+      if (!dl.ok) return dl;
+      return updater.launchDownloadedInstaller(dl.filePath, {
+        onQuit: () => app.quit(),
+        openExternalPath: (fp) => shell.openPath(fp),
+      });
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('desktop:open-external', (_e, url) => {
+    if (/^https?:\/\//i.test(String(url || ''))) {
+      shell.openExternal(url);
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('media.innertainment.desktop');
+}
+
+app.whenReady().then(() => {
+  initServices();
+  registerIpc();
+  createWindow();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
