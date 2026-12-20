@@ -19,18 +19,82 @@ let searchQuery = '';
 let heroIndex = 0;
 let heroTimer = null;
 
-// Theater Player state (YouTube IFrame API + live second-by-second progress tracking)
+// Remote-Hosted Unified Player Engine (loaded dynamically from innertainment.media/player/ with offline fallback)
+let playerEngine = null;
+let loadedPlayerVersion = '2.0.0';
+let loadedPlayerSource = 'fallback';
+let activeStageController = null;
+let syncStatus = null;
+
+// Theater Player state
 let activeTheaterItem = null;
-let ytApiReadyPromise = null;
-let ytPlayer = null;
-let ytPollTimer = null;
 let lastRecordedPos = 0;
 let billingWebview = null;
 
-// Persistent Audio Dock state
-const audioEl = new Audio();
+// Persistent Audio Dock state (powered by Unified Audio Engine)
+let audioEngine = null;
+let audioDockState = { track: null, isPlaying: false, currentTime: 0, duration: 126, shuffle: false, repeat: 'off', speed: 1 };
 let activeAudioItem = null;
 let lastAudioSavedPos = 0;
+
+function injectRemotePlayerCss(cssUrl, version) {
+  if (!cssUrl) return;
+  const href = `${cssUrl}${cssUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(version || Date.now())}`;
+  let link = document.getElementById('im-remote-player-css');
+  if (!link) {
+    link = document.createElement('link');
+    link.id = 'im-remote-player-css';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+  }
+  if (link.href !== href) link.href = href;
+}
+
+async function loadUnifiedPlayerEngine(status = null) {
+  const remoteUrl = status?.playerEngineUrl || `${siteOrigin}/player/player-engine.js`;
+  const remoteCss = status?.playerCssUrl || `${siteOrigin}/player/player-engine.css`;
+  const targetVer = status?.playerVersion || '2.0.0';
+
+  if (playerEngine && loadedPlayerSource === 'remote' && loadedPlayerVersion === targetVer) {
+    return playerEngine;
+  }
+
+  // Try remote-hosted Player Engine first so upgrades on innertainment.media reflect immediately without reinstall!
+  if (navigator.onLine && remoteUrl) {
+    try {
+      injectRemotePlayerCss(remoteCss, targetVer);
+      const bustUrl = `${remoteUrl}${remoteUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(targetVer)}`;
+      const mod = await import(bustUrl);
+      if (mod && typeof mod.mountUnifiedMediaStage === 'function' && typeof mod.createUnifiedAudioEngine === 'function') {
+        playerEngine = mod;
+        loadedPlayerVersion = mod.PLAYER_ENGINE_VERSION || targetVer;
+        loadedPlayerSource = 'remote';
+        updateSyncBadgeUi();
+        return playerEngine;
+      }
+    } catch {
+      // Fall back cleanly to bundled local engine when offline or unreachable
+    }
+  }
+
+  if (!playerEngine) {
+    const fallbackMod = await import('./player-fallback/player-engine.js');
+    playerEngine = fallbackMod;
+    loadedPlayerVersion = fallbackMod.PLAYER_ENGINE_VERSION || '2.0.0';
+    loadedPlayerSource = 'fallback';
+  }
+  updateSyncBadgeUi();
+  return playerEngine;
+}
+
+function updateSyncBadgeUi() {
+  const btn = $('btn-sync-catalog');
+  if (!btn) return;
+  const total = syncStatus?.totalItems || dashboard?.items?.length || 0;
+  const srcLabel = syncStatus?.source === 'live' ? 'Live' : syncStatus?.source === 'cached' ? 'Cached' : 'Local';
+  btn.textContent = `↻ ${srcLabel} · ${total} Titles · Player v${loadedPlayerVersion}`;
+  btn.title = `Catalog source: ${srcLabel} (${total} titles) · Player Engine v${loadedPlayerVersion} (${loadedPlayerSource}). Click to sync now.`;
+}
 
 function esc(str) {
   return String(str || '')
@@ -465,26 +529,8 @@ function renderDesktopAccountUi() {
 }
 
 /* --------------------------------------------------------------------------
-   CINEMA THEATER PLAYER (YouTube IFrame API + Real Second-by-Second Tracking)
+   CINEMA THEATER PLAYER (Remote-Upgradable Unified Player Engine v2.0+)
    -------------------------------------------------------------------------- */
-function loadYouTubeIframeApi() {
-  if (window.YT?.Player) return Promise.resolve(window.YT);
-  if (ytApiReadyPromise) return ytApiReadyPromise;
-  ytApiReadyPromise = new Promise((resolve) => {
-    const prev = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      if (typeof prev === 'function') prev();
-      resolve(window.YT);
-    };
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    s.onerror = () => resolve(null);
-    document.head.appendChild(s);
-    setTimeout(() => resolve(window.YT || null), 5000);
-  });
-  return ytApiReadyPromise;
-}
-
 function updateTheaterMetaUi(item) {
   if (!item) return;
   const wp = item.watchProgress || { positionSeconds: 0, durationSeconds: item.durationSeconds || 0, percentWatched: 0, remainingFormatted: '' };
@@ -502,6 +548,13 @@ function updateTheaterMetaUi(item) {
   $('btn-th-yt').style.display = item.youtubeUrl ? 'inline-flex' : 'none';
 }
 
+function getNextPlayableTheaterItem(current) {
+  const list = (dashboard?.items || []).filter((x) => x.mediaType !== 'audio' && (x.youtubeId || x.videoUrl));
+  const idx = list.findIndex((x) => x.id === current?.id);
+  if (idx < 0 || idx + 1 >= list.length) return null;
+  return list[idx + 1];
+}
+
 async function openTheater(item) {
   closeTheater(false);
   activeTheaterItem = item;
@@ -510,132 +563,164 @@ async function openTheater(item) {
   $('theater-modal').classList.add('open');
 
   // Pause audio dock if video opens
-  if (!audioEl.paused) {
-    audioEl.pause();
-    $('dock-play').textContent = '▶ Play';
+  if (audioEngine && audioDockState.isPlaying) {
+    audioEngine.pause();
   }
 
-  const stage = $('theater-stage');
-  stage.innerHTML = `<div id="yt-player-mount" style="width:100%;height:100%;"></div>`;
+  const engine = await loadUnifiedPlayerEngine(syncStatus);
+  const startSec =
+    item.watchProgress?.status === 'completed' ? 0 : Math.max(0, Number(item.watchProgress?.positionSeconds || 0));
+  const nextItem = getNextPlayableTheaterItem(item);
 
-  if (item.youtubeId) {
-    const startSec =
-      item.watchProgress?.status === 'completed' ? 0 : Math.max(0, Number(item.watchProgress?.positionSeconds || 0));
-    const YT = await loadYouTubeIframeApi();
-    if (YT?.Player) {
-      ytPlayer = new YT.Player('yt-player-mount', {
-        videoId: item.youtubeId,
-        width: '100%',
-        height: '100%',
-        playerVars: {
-          autoplay: 1,
-          rel: 0,
-          modestbranding: 1,
-          start: startSec,
-        },
-        events: {
-          onStateChange: async (ev) => {
-            if (ev.data === YT.PlayerState.ENDED && activeTheaterItem) {
-              const dur = Math.round(ytPlayer.getDuration?.() || activeTheaterItem.durationSeconds || 60);
-              dashboard = await api.markCompleted(activeTheaterItem.id, dur);
-              activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
-              updateTheaterMetaUi(activeTheaterItem);
-              renderAll();
-              toast(`Completed "${activeTheaterItem.title}" ✓`, 'ok');
-            }
-          },
-        },
+  activeStageController = engine.mountUnifiedMediaStage({
+    stageEl: $('theater-stage'),
+    controlsEl: $('theater-uplayer-controls'),
+    item,
+    startSeconds: startSec,
+    onProgress: async (cur, dur) => {
+      if (!activeTheaterItem) return;
+      const c = Math.floor(cur || 0);
+      const d = Math.floor(dur || activeTheaterItem.durationSeconds || 60);
+      const delta = c > lastRecordedPos ? Math.min(10, c - lastRecordedPos) : 3;
+      lastRecordedPos = c;
+      dashboard = await api.recordProgress({
+        itemId: activeTheaterItem.id,
+        positionSeconds: c,
+        durationSeconds: d,
+        deltaSeconds: delta,
       });
-
-      ytPollTimer = setInterval(async () => {
-        if (!ytPlayer || !activeTheaterItem || typeof ytPlayer.getCurrentTime !== 'function') return;
-        const state = ytPlayer.getPlayerState?.();
-        if (state !== 1) return; // Playing only
-        const cur = Math.floor(ytPlayer.getCurrentTime() || 0);
-        const dur = Math.floor(ytPlayer.getDuration?.() || activeTheaterItem.durationSeconds || 0);
-        const delta = cur > lastRecordedPos ? Math.min(10, cur - lastRecordedPos) : 3;
-        lastRecordedPos = cur;
-        dashboard = await api.recordProgress({
-          itemId: activeTheaterItem.id,
-          positionSeconds: cur,
-          durationSeconds: dur,
-          deltaSeconds: delta,
-        });
-        activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
-        updateTheaterMetaUi(activeTheaterItem);
-        renderAll();
-      }, 3000);
-    } else {
-      stage.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.youtubeId)}?autoplay=1&rel=0&start=${startSec}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
-    }
-  }
+      activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+      updateTheaterMetaUi(activeTheaterItem);
+      renderAll();
+    },
+    onEnded: async () => {
+      if (!activeTheaterItem) return;
+      const dur = Math.round(activeTheaterItem.durationSeconds || 60);
+      dashboard = await api.markCompleted(activeTheaterItem.id, dur);
+      activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
+      updateTheaterMetaUi(activeTheaterItem);
+      renderAll();
+      toast(`Completed "${activeTheaterItem.title}" ✓`, 'ok');
+    },
+    onNext: nextItem ? () => openTheater(nextItem) : null,
+    onAudioFallback: (podItem) => {
+      closeTheater(true);
+      playAudioItem(podItem, lastRecordedPos);
+      toast('Switched podcast to Audio Dock 🎧', 'ok');
+    },
+  });
 }
 
 function closeTheater(hideModal = true) {
-  if (ytPollTimer) {
-    clearInterval(ytPollTimer);
-    ytPollTimer = null;
-  }
-  if (ytPlayer) {
-    try { ytPlayer.destroy(); } catch { /* ignore */ }
-    ytPlayer = null;
+  if (activeStageController) {
+    try { activeStageController.destroy(); } catch { /* ignore */ }
+    activeStageController = null;
   }
   $('theater-stage').innerHTML = '';
+  if ($('theater-uplayer-controls')) $('theater-uplayer-controls').innerHTML = '';
   activeTheaterItem = null;
   if (hideModal) $('theater-modal').classList.remove('open');
 }
 
 /* --------------------------------------------------------------------------
-   PERSISTENT AUDIO DOCK (Kav Ticket & Studio Masters)
+   PERSISTENT AUDIO DOCK (Remote-Upgradable Unified Audio Engine)
    -------------------------------------------------------------------------- */
-function playAudioItem(item) {
-  activeAudioItem = item;
-  $('dock-cover').src = item.thumbnail;
-  $('dock-title').textContent = item.title;
-  $('dock-artist').textContent = item.subtitle;
-  $('dock-fav').textContent = item.isFavorite ? '♥' : '♡';
-
-  const targetSrc = item.audioUrl || item.remoteAudioUrl;
-  if (audioEl.dataset.itemId !== item.id) {
-    audioEl.src = targetSrc;
-    audioEl.dataset.itemId = item.id;
-    const resume = item.watchProgress?.status === 'completed' ? 0 : item.watchProgress?.positionSeconds || 0;
-    audioEl.currentTime = resume;
-    lastAudioSavedPos = resume;
-  }
-  audioEl.play().catch(() => {});
-  $('dock-play').textContent = '⏸ Pause';
+function getPlayableAudioTracks() {
+  return (dashboard?.items || []).filter((x) => Boolean(x.audioUrl || x.remoteAudioUrl));
 }
 
-function initAudioDock() {
-  audioEl.volume = 0.9;
-  const defaultTrack = (dashboard?.items || []).find((x) => x.mediaType === 'audio');
-  if (defaultTrack) {
-    activeAudioItem = defaultTrack;
-    audioEl.src = defaultTrack.audioUrl;
-    audioEl.dataset.itemId = defaultTrack.id;
-    $('dock-cover').src = defaultTrack.thumbnail;
-    $('dock-title').textContent = defaultTrack.title;
-    $('dock-artist').textContent = defaultTrack.subtitle;
-    $('dock-fav').textContent = defaultTrack.isFavorite ? '♥' : '♡';
+function syncAudioDockFromState(st) {
+  audioDockState = st;
+  const track = st.track || activeAudioItem || getPlayableAudioTracks()[0];
+  if (track) {
+    activeAudioItem = (dashboard?.items || []).find((x) => x.id === track.id) || track;
+    $('dock-cover').src = activeAudioItem.thumbnail;
+    $('dock-title').textContent = activeAudioItem.title;
+    $('dock-artist').textContent = activeAudioItem.subtitle;
+    $('dock-fav').textContent = activeAudioItem.isFavorite ? '♥' : '♡';
+  }
+  $('dock-play').textContent = st.isPlaying ? '⏸ Pause' : '▶ Play';
+  const cur = st.currentTime || 0;
+  const dur = st.duration || activeAudioItem?.durationSeconds || 126;
+  $('dock-cur').textContent = fmtTime(cur);
+  $('dock-dur').textContent = fmtTime(dur);
+  $('dock-scrub').value = String(dur > 0 ? Math.min(100, Math.round((cur / dur) * 100)) : 0);
+
+  if ($('dock-shuffle')) {
+    $('dock-shuffle').style.borderColor = st.shuffle ? 'var(--cyan)' : '';
+    $('dock-shuffle').style.color = st.shuffle ? 'var(--cyan)' : '';
+    $('dock-shuffle').title = `Shuffle: ${st.shuffle ? 'On' : 'Off'}`;
+  }
+  if ($('dock-repeat')) {
+    $('dock-repeat').textContent = st.repeat === 'one' ? '🔂' : '🔁';
+    $('dock-repeat').style.borderColor = st.repeat !== 'off' ? 'var(--cyan)' : '';
+    $('dock-repeat').style.color = st.repeat !== 'off' ? 'var(--cyan)' : '';
+    $('dock-repeat').title = `Repeat: ${st.repeat}`;
+  }
+  if ($('dock-speed')) $('dock-speed').value = String(st.speed || 1);
+}
+
+function playAudioItem(item, startAtOverride = null) {
+  if (!audioEngine || !item) return;
+  const tracks = getPlayableAudioTracks();
+  const resume =
+    startAtOverride !== null
+      ? startAtOverride
+      : item.watchProgress?.status === 'completed'
+        ? 0
+        : item.watchProgress?.positionSeconds || 0;
+  lastAudioSavedPos = resume;
+  audioEngine.playTrack(item, tracks, resume);
+}
+
+async function initAudioDock() {
+  const engine = await loadUnifiedPlayerEngine(syncStatus);
+  audioEngine = engine.createUnifiedAudioEngine({
+    onStateChange: (st) => syncAudioDockFromState(st),
+    onProgress: async (track, cur, dur) => {
+      if (!track) return;
+      const delta = cur > lastAudioSavedPos ? Math.min(10, cur - lastAudioSavedPos) : 4;
+      lastAudioSavedPos = cur;
+      dashboard = await api.recordProgress({
+        itemId: track.id,
+        positionSeconds: cur,
+        durationSeconds: dur || track.durationSeconds || 126,
+        deltaSeconds: delta,
+      });
+      renderAll();
+    },
+  });
+  audioEngine.setVolume(0.9);
+  const tracks = getPlayableAudioTracks();
+  audioEngine.setQueue(tracks);
+  if (tracks[0]) {
+    activeAudioItem = tracks[0];
+    $('dock-cover').src = tracks[0].thumbnail;
+    $('dock-title').textContent = tracks[0].title;
+    $('dock-artist').textContent = tracks[0].subtitle;
+    $('dock-fav').textContent = tracks[0].isFavorite ? '♥' : '♡';
   }
 
   $('dock-play').addEventListener('click', () => {
-    if (!activeAudioItem) return;
-    if (audioEl.paused) {
-      audioEl.play().catch(() => {});
-      $('dock-play').textContent = '⏸ Pause';
-    } else {
-      audioEl.pause();
-      $('dock-play').textContent = '▶ Play';
+    if (!audioDockState.track) {
+      const list = getPlayableAudioTracks();
+      if (list[0]) playAudioItem(list[0]);
+      return;
     }
+    audioEngine.togglePlay();
   });
-  $('dock-back15').addEventListener('click', () => (audioEl.currentTime = Math.max(0, audioEl.currentTime - 15)));
-  $('dock-fwd15').addEventListener('click', () => (audioEl.currentTime = Math.min(audioEl.duration || 126, audioEl.currentTime + 15)));
+  $('dock-prev')?.addEventListener('click', () => audioEngine.prev());
+  $('dock-next')?.addEventListener('click', () => audioEngine.next());
+  $('dock-shuffle')?.addEventListener('click', () => audioEngine.toggleShuffle());
+  $('dock-repeat')?.addEventListener('click', () => audioEngine.cycleRepeat());
+  $('dock-speed')?.addEventListener('change', (e) => audioEngine.setSpeed(e.target.value));
+  $('dock-back15').addEventListener('click', () => audioEngine.seek(Math.max(0, (audioDockState.currentTime || 0) - 15)));
+  $('dock-fwd15').addEventListener('click', () => audioEngine.seek(Math.min(audioDockState.duration || 126, (audioDockState.currentTime || 0) + 15)));
   $('dock-scrub').addEventListener('input', (e) => {
-    if (audioEl.duration) audioEl.currentTime = (Number(e.target.value) / 100) * audioEl.duration;
+    const dur = audioDockState.duration || activeAudioItem?.durationSeconds || 126;
+    audioEngine.seek((Number(e.target.value) / 100) * dur);
   });
-  $('dock-vol').addEventListener('input', (e) => (audioEl.volume = Number(e.target.value)));
+  $('dock-vol').addEventListener('input', (e) => audioEngine.setVolume(Number(e.target.value)));
   $('dock-fav').addEventListener('click', async () => {
     if (!activeAudioItem) return;
     const r = await api.toggleFavorite(activeAudioItem.id);
@@ -643,34 +728,6 @@ function initAudioDock() {
     activeAudioItem = dashboard.items.find((x) => x.id === activeAudioItem.id) || activeAudioItem;
     $('dock-fav').textContent = r.isFavorite ? '♥' : '♡';
     renderAll();
-  });
-
-  audioEl.addEventListener('timeupdate', async () => {
-    const cur = audioEl.currentTime || 0;
-    const dur = audioEl.duration || activeAudioItem?.durationSeconds || 126;
-    $('dock-cur').textContent = fmtTime(cur);
-    $('dock-dur').textContent = fmtTime(dur);
-    $('dock-scrub').value = String(dur > 0 ? Math.min(100, Math.round((cur / dur) * 100)) : 0);
-
-    if (activeAudioItem && Math.abs(cur - lastAudioSavedPos) >= 4) {
-      const delta = cur > lastAudioSavedPos ? Math.min(10, cur - lastAudioSavedPos) : 4;
-      lastAudioSavedPos = cur;
-      dashboard = await api.recordProgress({
-        itemId: activeAudioItem.id,
-        positionSeconds: cur,
-        durationSeconds: dur,
-        deltaSeconds: delta,
-      });
-      renderAll();
-    }
-  });
-
-  audioEl.addEventListener('ended', async () => {
-    $('dock-play').textContent = '▶ Play';
-    if (activeAudioItem) {
-      dashboard = await api.markCompleted(activeAudioItem.id, audioEl.duration || activeAudioItem.durationSeconds);
-      renderAll();
-    }
   });
 }
 
@@ -829,7 +886,7 @@ function bindEvents() {
     dashboard = await api.resetProgress(activeTheaterItem.id);
     activeTheaterItem = dashboard.items.find((x) => x.id === activeTheaterItem.id) || activeTheaterItem;
     lastRecordedPos = 0;
-    if (ytPlayer?.seekTo) ytPlayer.seekTo(0, true);
+    if (activeStageController) activeStageController.seekBy(-99999);
     updateTheaterMetaUi(activeTheaterItem);
     renderAll();
     toast('Watch progress reset to 0:00', 'info');
@@ -952,6 +1009,40 @@ function bindEvents() {
   $('btn-portal-login').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/login`));
   $('btn-portal-reload').addEventListener('click', () => billingWebview?.reload());
 
+  $('btn-sync-catalog')?.addEventListener('click', async () => {
+    const btn = $('btn-sync-catalog');
+    if (btn) btn.textContent = '↻ Syncing...';
+    const r = await api.syncCatalogNow();
+    if (r?.syncStatus) syncStatus = r.syncStatus;
+    if (r?.dashboard) dashboard = r.dashboard;
+    await loadUnifiedPlayerEngine(syncStatus);
+    if (audioEngine) audioEngine.setQueue(getPlayableAudioTracks());
+    renderAll();
+    updateSyncBadgeUi();
+    toast(
+      r?.ok
+        ? `Synced ${syncStatus?.totalItems || 0} titles · Player Engine v${loadedPlayerVersion}`
+        : `Sync offline (${r?.error || 'using cache'})`,
+      r?.ok ? 'ok' : 'err'
+    );
+  });
+
+  if (api.onCatalogUpdated) {
+    api.onCatalogUpdated(async (ev) => {
+      if (ev?.syncStatus) syncStatus = ev.syncStatus;
+      if (ev?.dashboard) dashboard = ev.dashboard;
+      await loadUnifiedPlayerEngine(syncStatus);
+      if (audioEngine) audioEngine.setQueue(getPlayableAudioTracks());
+      renderAll();
+      updateSyncBadgeUi();
+      if (ev?.playerUpgraded) {
+        toast(`⚡ Media Player upgraded live to v${loadedPlayerVersion}!`, 'ok');
+      } else if (ev?.addedCount > 0) {
+        toast(`✨ ${ev.addedCount} new Innertainment Media title(s) synced live!`, 'ok');
+      }
+    });
+  }
+
   api.onBillingUpdated((ev) => {
     if (ev?.dashboard) {
       dashboard = ev.dashboard;
@@ -960,7 +1051,10 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('online', () => checkConnectivity(true));
+  window.addEventListener('online', () => {
+    checkConnectivity(true);
+    api.syncCatalogNow?.().catch(() => {});
+  });
   window.addEventListener('offline', () => checkConnectivity(false));
 }
 
@@ -970,11 +1064,14 @@ async function boot() {
   siteOrigin = data.siteOrigin || siteOrigin;
   billingPlans = data.billingPlans || [];
   currentAccount = data.account || null;
+  syncStatus = data.syncStatus || null;
   dashboard = data.dashboard;
 
-  initAudioDock();
-  initAppUpdaterUi(data.appVersion || '1.1.0');
+  await loadUnifiedPlayerEngine(syncStatus);
+  await initAudioDock();
+  initAppUpdaterUi(data.appVersion || '1.2.0');
   renderAll();
+  updateSyncBadgeUi();
   await checkConnectivity(false);
 
   // Restore & refresh encrypted Firebase Auth session silently in background

@@ -12,6 +12,7 @@ import { SITE_ORIGIN, BILLING_PLANS, buildEntertainmentCatalog } from '../core/c
 import { LibraryStore } from '../core/library-store.mjs';
 import { UpdaterService } from '../services/updater-service.mjs';
 import { FirebaseAccountService } from '../services/firebase-account-service.mjs';
+import { RemoteSyncService } from '../services/remote-sync-service.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,8 @@ let mainWindow = null;
 let library = null;
 let accounts = null;
 let updater = null;
+let remoteSync = null;
+let syncTimer = null;
 let catalog = [];
 
 function initServices() {
@@ -28,13 +31,31 @@ function initServices() {
   fs.mkdirSync(dataDir, { recursive: true });
   library = new LibraryStore(dataDir);
   accounts = new FirebaseAccountService(dataDir, safeStorage, SITE_ORIGIN);
-  catalog = buildEntertainmentCatalog();
+  remoteSync = new RemoteSyncService(dataDir, SITE_ORIGIN);
+  catalog = remoteSync.getCatalog();
   updater = new UpdaterService({
     owner: 'earlalex',
     repo: 'innertainment-desktop',
     productName: 'Innertainment Media',
     currentVersion: app.getVersion(),
   });
+}
+
+async function runLiveCatalogSync(notifyRenderer = true) {
+  if (!remoteSync) return { ok: false, error: 'Sync service not initialized' };
+  const result = await remoteSync.syncNow();
+  catalog = remoteSync.getCatalog();
+  const dashboard = library.buildPersonalizedDashboard(catalog);
+  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('catalog:updated', {
+      ok: result.ok,
+      syncStatus: result.status,
+      playerUpgraded: result.playerUpgraded,
+      addedCount: result.addedCount,
+      dashboard,
+    });
+  }
+  return { ...result, syncStatus: result.status, dashboard };
 }
 
 function applyAccountToLibrary(account) {
@@ -126,8 +147,13 @@ function registerIpc() {
     siteOrigin: SITE_ORIGIN,
     billingPlans: BILLING_PLANS,
     account: accounts.getCurrentAccount(),
+    syncStatus: remoteSync ? remoteSync.getStatus() : null,
     dashboard: library.buildPersonalizedDashboard(catalog),
   }));
+
+  // Live Media Catalog & Remote Player Engine Auto-Sync
+  ipcMain.handle('sync:status', () => (remoteSync ? remoteSync.getStatus() : null));
+  ipcMain.handle('sync:now', async () => runLiveCatalogSync(true));
 
   // Native Firebase Authentication, Account Details & Cloud Watch Sync
   ipcMain.handle('auth:restore', async () => {
@@ -258,8 +284,16 @@ app.whenReady().then(() => {
   initServices();
   registerIpc();
   createWindow();
+
+  // Pull fresh live catalog & remote player manifest right after launch + every 5 minutes
+  setTimeout(() => runLiveCatalogSync(true).catch(() => {}), 1500);
+  syncTimer = setInterval(() => runLiveCatalogSync(true).catch(() => {}), 5 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => {
+  if (syncTimer) {
+    clearInterval(syncTimer);
+    syncTimer = null;
+  }
   if (process.platform !== 'darwin') app.quit();
 });

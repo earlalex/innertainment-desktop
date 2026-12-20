@@ -246,9 +246,9 @@ export function buildEntertainmentCatalog() {
       mediaType: 'podcast',
       section: 'podcasts',
       title: 'Ascension Avenue Podcast S1|E1 w/ Ken Matta (Power, Voting Rights & Overcoming)',
-      subtitle: 'Host Earl "EarlAlex" Alexander · Full Video & Audio Episode',
+      subtitle: 'Host EarlAlex · Full Video & Audio Episode',
       description:
-        'Inaugural episode of The Ascension Avenue Podcast. Host Earl "EarlAlex" Alexander sits down with Ken Matta, former Information Security Officer & Election Security Lead for the Arizona Secretary of State’s Office.',
+        'Inaugural episode of The Ascension Avenue Podcast. Host EarlAlex sits down with Ken Matta, former Information Security Officer & Election Security Lead for the Arizona Secretary of State’s Office.',
       category: 'Ascension Avenue',
       youtubeId: 'qPeqW1aECOs',
       youtubeUrl: 'https://www.youtube.com/watch?v=qPeqW1aECOs',
@@ -311,7 +311,7 @@ export function buildEntertainmentCatalog() {
       mediaType: 'live',
       section: 'live',
       title: 'D.F.E.C.T. | PROLOGUE: Thimphu Valley — Live Community Screening & Q&A',
-      subtitle: 'Earl "EarlAlex" Alexander · Innertainment Live Arena',
+      subtitle: 'EarlAlex · Innertainment Live Arena',
       description:
         'Watch the official animated Spirit-Fi prologue together live and dive into Season 1 theories with Executive Producer EarlAlex.',
       category: 'Live Screening',

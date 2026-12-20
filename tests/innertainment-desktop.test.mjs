@@ -8,6 +8,7 @@ import { buildEntertainmentCatalog, BILLING_PLANS, parseDurationToSeconds, forma
 import { LibraryStore } from '../src/core/library-store.mjs';
 import { UpdaterService, compareSemver, pickPlatformAsset } from '../src/services/updater-service.mjs';
 import { FirebaseAccountService } from '../src/services/firebase-account-service.mjs';
+import { RemoteSyncService } from '../src/services/remote-sync-service.mjs';
 
 test('Entertainment catalog & Stripe billing plans expose all Innertainment Media streaming verticals', () => {
   const catalog = buildEntertainmentCatalog();
@@ -215,6 +216,83 @@ test('FirebaseAccountService signs up, signs in, updates Desktop account details
     // Sign out clears session cleanly
     svc.signOut();
     assert.equal(svc.getCurrentAccount(), null);
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('RemoteSyncService syncs live /api/media-catalog, detects remote Player Engine upgrades, persists offline cache & feeds LibraryStore', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'im-sync-'));
+  const sync = new RemoteSyncService(tmp, 'https://innertainment.media');
+
+  // ProtectJS WeakMap guard protects internal fields
+  assert.throws(() => sync.__catalog, ReferenceError);
+  assert.equal(sync.getStatus().source, 'bundled');
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url), 'https://innertainment.media/api/media-catalog');
+    return new Response(
+      JSON.stringify({
+        schemaVersion: '2.0.0',
+        catalogVersion: '2026-12-20T12:00:00.000Z',
+        playerVersion: '2.1.0',
+        playerEngineUrl: 'https://innertainment.media/player/player-engine.js',
+        playerCssUrl: 'https://innertainment.media/player/player-engine.css',
+        liveCmsCount: 2,
+        items: [
+          {
+            id: 'cms-video-dfect-ep2',
+            mediaType: 'video',
+            section: 'originals',
+            category: 'D.F.E.C.T.',
+            title: 'D.F.E.C.T. · S1E2: Silent Signal',
+            subtitle: 'Innertainment Media · New Drop',
+            youtubeId: 'mZCI7950bYQ',
+            duration: '44:10',
+            durationSec: 2650,
+            access: 'free',
+            fromLiveCms: true,
+          },
+          {
+            id: 'cms-audio-kav-new-single',
+            mediaType: 'audio',
+            section: 'audio',
+            category: 'Kav Ticket',
+            title: 'Kav Ticket — Obsidian Crown',
+            subtitle: 'Kav Ticket · Studio Master',
+            audioUrl: 'https://innertainment.media/assets/audio/obsidian-crown.mp3',
+            duration: '03:12',
+            durationSec: 192,
+            access: 'free',
+            fromLiveCms: true,
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  };
+
+  try {
+    const res = await sync.syncNow();
+    assert.equal(res.ok, true);
+    assert.equal(res.status.source, 'live');
+    assert.equal(res.status.playerVersion, '2.1.0');
+    assert.equal(res.playerUpgraded, true);
+    assert.ok(res.catalog.some((x) => x.id === 'cms-video-dfect-ep2'));
+    assert.ok(res.catalog.some((x) => x.id === 'cms-audio-kav-new-single'));
+
+    // Feed live-synced catalog directly into LibraryStore personalization
+    const store = new LibraryStore(tmp);
+    const dash = store.buildPersonalizedDashboard(sync.getCatalog());
+    assert.ok(dash.items.some((x) => x.id === 'cms-video-dfect-ep2'));
+
+    // Reload a fresh instance offline -> should immediately hydrate from cached remote payload
+    const syncReloaded = new RemoteSyncService(tmp, 'https://innertainment.media');
+    assert.equal(syncReloaded.getStatus().source, 'cached');
+    assert.equal(syncReloaded.getStatus().playerVersion, '2.1.0');
+    assert.ok(syncReloaded.getCatalog().some((x) => x.id === 'cms-video-dfect-ep2'));
   } finally {
     globalThis.fetch = origFetch;
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -8,6 +8,15 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
   getBootstrap: () => ipcRenderer.invoke('app:bootstrap'),
   checkConnection: () => ipcRenderer.invoke('net:check'),
 
+  // Live Media Catalog & Remote Player Manifest Auto-Sync
+  getSyncStatus: () => ipcRenderer.invoke('sync:status'),
+  syncCatalogNow: () => ipcRenderer.invoke('sync:now'),
+  onCatalogUpdated: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('catalog:updated', handler);
+    return () => ipcRenderer.removeListener('catalog:updated', handler);
+  },
+
   // Native Firebase Authentication, Account Details & Cloud Watch Sync
   auth: {
     restore: () => ipcRenderer.invoke('auth:restore'),
