@@ -3,7 +3,7 @@
  * Built on Electron + ProtectJS v3.1 + Native GitHub Releases Auto-Updater.
  */
 
-import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,29 @@ function getAppIcon() {
   return fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
 }
 
+function configureYoutubeRefererGuard() {
+  try {
+    const filter = {
+      urls: [
+        'https://www.youtube.com/*',
+        'https://www.youtube-nocookie.com/*',
+        'https://*.youtube.com/*',
+        'https://*.googlevideo.com/*',
+      ],
+    };
+    session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+      const headers = { ...details.requestHeaders };
+      const ref = headers.Referer || headers.referer || '';
+      if (!ref || ref.startsWith('file:')) {
+        headers.Referer = `${SITE_ORIGIN}/`;
+      }
+      callback({ requestHeaders: headers });
+    });
+  } catch {
+    // Non-fatal fallback: remote HTTPS bridge at innertainment.media/player/embed.html still supplies Referer
+  }
+}
+
 function createWindow() {
   const appIcon = getAppIcon();
   mainWindow = new BrowserWindow({
@@ -85,6 +108,7 @@ function createWindow() {
     backgroundColor: '#05070B',
     title: 'Innertainment Media — Streaming, Podcasts & Audio',
     icon: appIcon,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -93,6 +117,7 @@ function createWindow() {
       sandbox: false,
     },
   });
+  mainWindow.setMenuBarVisibility(false);
   if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
 
   mainWindow.loadFile(path.join(APP_ROOT, 'src', 'renderer', 'index.html'));
@@ -281,6 +306,7 @@ if (process.platform === 'win32') {
 }
 
 app.whenReady().then(() => {
+  configureYoutubeRefererGuard();
   initServices();
   registerIpc();
   createWindow();

@@ -10,7 +10,8 @@
  * and Mobile app automatically receives the upgraded Video, Podcast & Music player on next launch!
  */
 
-export const PLAYER_ENGINE_VERSION = '2.0.0';
+export const PLAYER_ENGINE_VERSION = '2.0.2';
+const REMOTE_PLAYER_ORIGIN = 'https://innertainment.media';
 
 let ytApiPromise = null;
 
@@ -83,6 +84,11 @@ export function mountUnifiedMediaStage({
   if (!stageEl || !item) return { destroy() {} };
 
   let ytPlayer = null;
+  let bridgeIframe = null;
+  let bridgeId = '';
+  let bridgeMsgHandler = null;
+  let bridgeLastPos = Number(startSeconds || 0);
+  let bridgeLastDur = Number(item.durationSec || item.durationSeconds || 0);
   let videoEl = null;
   let pollTimer = null;
   let sleepTimer = null;
@@ -98,26 +104,46 @@ export function mountUnifiedMediaStage({
     item.videoUrl && /\.(mp4|webm|m3u8|mov)(\?|$)/i.test(String(item.videoUrl))
   );
   const ytId = item.youtubeId || item.yt || '';
+  const needsHttpsBridge =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'file:' || window.location.origin === 'null' || !/^https?:/i.test(window.location.protocol));
 
   stageEl.innerHTML = '';
+
+  const sendBridgeCmd = (cmd, extra = {}) => {
+    if (!bridgeIframe?.contentWindow) return;
+    try {
+      bridgeIframe.contentWindow.postMessage({ target: 'im-player-bridge', bridgeId, cmd, ...extra }, '*');
+    } catch {}
+  };
 
   const getPosAndDur = () => {
     if (videoEl) {
       return {
         pos: Number(videoEl.currentTime || 0),
-        dur: Number(videoEl.duration || item.durationSec || 0),
+        dur: Number(videoEl.duration || item.durationSec || item.durationSeconds || 0),
+      };
+    }
+    if (bridgeIframe) {
+      return {
+        pos: bridgeLastPos,
+        dur: bridgeLastDur || Number(item.durationSec || item.durationSeconds || 0),
       };
     }
     if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
       return {
         pos: Number(ytPlayer.getCurrentTime() || 0),
-        dur: Number(ytPlayer.getDuration?.() || item.durationSec || 0),
+        dur: Number(ytPlayer.getDuration?.() || item.durationSec || item.durationSeconds || 0),
       };
     }
-    return { pos: 0, dur: Number(item.durationSec || 0) };
+    return { pos: 0, dur: Number(item.durationSec || item.durationSeconds || 0) };
   };
 
   const seekBy = (deltaSec) => {
+    if (bridgeIframe) {
+      sendBridgeCmd('seekBy', { delta: deltaSec });
+      return;
+    }
     const { pos, dur } = getPosAndDur();
     const target = Math.max(0, Math.min(dur || pos + deltaSec, pos + deltaSec));
     if (videoEl) videoEl.currentTime = target;
@@ -127,17 +153,20 @@ export function mountUnifiedMediaStage({
 
   const setSpeed = (rate) => {
     currentRate = Number(rate) || 1;
-    if (videoEl) videoEl.playbackRate = currentRate;
+    if (bridgeIframe) sendBridgeCmd('setSpeed', { rate: currentRate });
+    else if (videoEl) videoEl.playbackRate = currentRate;
     else if (ytPlayer?.setPlaybackRate) ytPlayer.setPlaybackRate(currentRate);
   };
 
   const pausePlayback = () => {
-    if (videoEl) videoEl.pause();
+    if (bridgeIframe) sendBridgeCmd('pause');
+    else if (videoEl) videoEl.pause();
     else if (ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
   };
 
   const resumePlayback = () => {
-    if (videoEl) videoEl.play().catch(() => {});
+    if (bridgeIframe) sendBridgeCmd('play');
+    else if (videoEl) videoEl.play().catch(() => {});
     else if (ytPlayer?.playVideo) ytPlayer.playVideo();
   };
 
@@ -254,6 +283,39 @@ export function mountUnifiedMediaStage({
       if (destroyed || !videoEl || videoEl.paused) return;
       onProgress?.(videoEl.currentTime, videoEl.duration || item.durationSec || 0);
     }, 3000);
+  } else if (ytId && needsHttpsBridge) {
+    // Desktop file:// origin -> use HTTPS bridge on innertainment.media so YouTube always gets a valid HTTPS Referer & avoids Error 153!
+    bridgeId = `im-br-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    bridgeIframe = document.createElement('iframe');
+    const qs = new URLSearchParams({
+      v: ytId,
+      start: String(Math.max(0, Math.floor(startSeconds || 0))),
+      autoplay: '1',
+      rate: String(currentRate),
+      bid: bridgeId,
+    });
+    bridgeIframe.src = `${REMOTE_PLAYER_ORIGIN}/player/embed?${qs.toString()}`;
+    bridgeIframe.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#000;';
+    bridgeIframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen');
+    bridgeIframe.setAttribute('allowfullscreen', '');
+    bridgeIframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    stageEl.appendChild(bridgeIframe);
+
+    bridgeMsgHandler = (ev) => {
+      if (destroyed) return;
+      const msg = ev.data;
+      if (!msg || msg.source !== 'im-player-bridge' || msg.bridgeId !== bridgeId) return;
+      if (msg.type === 'progress') {
+        bridgeLastPos = Number(msg.pos || 0);
+        if (msg.dur) bridgeLastDur = Number(msg.dur);
+        if (bridgeLastPos > 0) onProgress?.(bridgeLastPos, bridgeLastDur);
+      } else if (msg.type === 'ready' && msg.dur) {
+        bridgeLastDur = Number(msg.dur);
+      } else if (msg.type === 'ended') {
+        onEnded?.();
+      }
+    };
+    window.addEventListener('message', bridgeMsgHandler);
   } else if (ytId) {
     const mountDiv = document.createElement('div');
     mountDiv.id = `im-yt-stage-${Date.now()}`;
@@ -271,6 +333,7 @@ export function mountUnifiedMediaStage({
             rel: 0,
             modestbranding: 1,
             playsinline: 1,
+            origin: window.location.origin,
             start: Math.max(0, Math.floor(startSeconds || 0)),
           },
           events: {
@@ -323,6 +386,8 @@ export function mountUnifiedMediaStage({
       destroyed = true;
       clearSleep();
       if (pollTimer) clearInterval(pollTimer);
+      if (bridgeMsgHandler) window.removeEventListener('message', bridgeMsgHandler);
+      bridgeIframe = null;
       try { ytPlayer?.destroy?.(); } catch {}
       try { if (videoEl) { videoEl.pause(); videoEl.src = ''; } } catch {}
       stageEl.innerHTML = '';
