@@ -10,8 +10,18 @@
  * and Mobile app automatically receives the upgraded Video, Podcast & Music player on next launch!
  */
 
-export const PLAYER_ENGINE_VERSION = '2.0.2';
+export const PLAYER_ENGINE_VERSION = '2.0.4';
 const REMOTE_PLAYER_ORIGIN = 'https://innertainment.media';
+const META_MEM_CACHE = new Map();
+const ENG_MEM_CACHE = new Map();
+
+function fmtCompact(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return Math.floor(num).toLocaleString();
+}
 
 let ytApiPromise = null;
 
@@ -94,6 +104,7 @@ export function mountUnifiedMediaStage({
   let sleepTimer = null;
   let sleepEndsAt = 0;
   let sleepTickTimer = null;
+  let viewTimer = null;
   let currentRate = 1;
   let audioOnlyMode = false;
   let destroyed = false;
@@ -207,11 +218,105 @@ export function mountUnifiedMediaStage({
       </div>
       <div class="im-uplayer-group">
         <span class="im-up-meta" data-up="live-meta">Player v${PLAYER_ENGINE_VERSION}</span>
+        <button type="button" class="im-up-btn" data-up="like" title="Like this video">👍 <span data-up="like-count">0</span></button>
         ${isDirectVideo ? '<button type="button" class="im-up-btn" data-up="pip" title="Picture-in-Picture">⧉ PiP</button>' : ''}
         <button type="button" class="im-up-btn" data-up="fs" title="Fullscreen">⛶ Fullscreen</button>
         ${onNext ? '<button type="button" class="im-up-btn im-up-accent" data-up="next" title="Play Next">Next ⏭</button>' : ''}
       </div>
     `;
+
+    // Hydrate dynamic embed specifics (views, upload year, definition) & low-call site engagement
+    const metaEl = controlsEl.querySelector('[data-up="live-meta"]');
+    const likeBtn = controlsEl.querySelector('[data-up="like"]');
+    const likeCountEl = controlsEl.querySelector('[data-up="like-count"]');
+    const itemId = String(item.id || ytId || '').trim();
+
+    const readLikes = () => {
+      try { return new Set(JSON.parse(localStorage.getItem('foundation_video_likes_v1') || '[]')); } catch { return new Set(); }
+    };
+    const isLiked = () => readLikes().has(itemId);
+    if (likeBtn && isLiked()) likeBtn.classList.add('im-up-accent');
+
+    if (itemId) {
+      const cachedMeta = ytId ? META_MEM_CACHE.get(ytId) : null;
+      const cachedEng = ENG_MEM_CACHE.get(itemId);
+      const applyLiveMeta = (m, st) => {
+        if (destroyed) return;
+        if (likeCountEl) likeCountEl.textContent = fmtCompact(st?.likes || 0);
+        if (metaEl && !sleepEndsAt) {
+          const bits = [];
+          const views = m?.viewCount ?? ((Number(item.views || 0) + Number(st?.views || 0)) || 0);
+          if (views > 0) bits.push(`👁 ${fmtCompact(views)}`);
+          const yr = m?.uploadYear || (String(item.date || '').match(/(\d{4})/) || [])[1];
+          if (yr) bits.push(`📅 ${yr}`);
+          if (m?.definition) bits.push(m.definition);
+          if (bits.length) metaEl.textContent = bits.join(' · ');
+        }
+      };
+
+      if (cachedMeta !== undefined || cachedEng) {
+        applyLiveMeta(cachedMeta || null, cachedEng || { views: 0, likes: 0, comments: 0 });
+      }
+
+      Promise.all([
+        ytId && !META_MEM_CACHE.has(ytId)
+          ? fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-meta?ids=${encodeURIComponent(ytId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          : Promise.resolve(null),
+        !cachedEng || Date.now() - (cachedEng._ts || 0) > 60_000
+          ? fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement?ids=${encodeURIComponent(itemId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          : Promise.resolve(null),
+      ]).then(([metaRes, engRes]) => {
+        if (destroyed) return;
+        const m = metaRes?.items?.[ytId] || metaRes?.items?.[`yt:${ytId}`] || cachedMeta || null;
+        if (ytId && m) META_MEM_CACHE.set(ytId, m);
+        const st = engRes?.stats?.[itemId]
+          ? { ...engRes.stats[itemId], _ts: Date.now() }
+          : (cachedEng || { views: 0, likes: 0, comments: 0 });
+        if (engRes?.stats?.[itemId]) ENG_MEM_CACHE.set(itemId, st);
+        applyLiveMeta(m, st);
+      });
+
+      // Count 1 qualified view per session after 5s of active playback (cancelled cleanly if closed early)
+      viewTimer = setTimeout(() => {
+        if (destroyed) return;
+        try {
+          const seen = new Set(JSON.parse(sessionStorage.getItem('foundation_video_viewed_session_v1') || '[]'));
+          if (seen.has(itemId)) return;
+          seen.add(itemId);
+          sessionStorage.setItem('foundation_video_viewed_session_v1', JSON.stringify([...seen]));
+        } catch {}
+        fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'view', videoId: itemId }),
+          keepalive: true,
+        }).catch(() => {});
+      }, 5000);
+    }
+
+    likeBtn?.addEventListener('click', async () => {
+      if (!itemId) return;
+      const set = readLikes();
+      const nextLiked = !set.has(itemId);
+      if (nextLiked) set.add(itemId); else set.delete(itemId);
+      try { localStorage.setItem('foundation_video_likes_v1', JSON.stringify([...set])); } catch {}
+      likeBtn.classList.toggle('im-up-accent', nextLiked);
+      if (likeCountEl) {
+        const cur = Number(String(likeCountEl.textContent || '0').replace(/[^0-9]/g, '')) || 0;
+        likeCountEl.textContent = fmtCompact(Math.max(0, cur + (nextLiked ? 1 : -1)));
+      }
+      try {
+        const r = await fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: nextLiked ? 'like' : 'unlike', videoId: itemId }),
+        });
+        if (r.ok) {
+          const d = await r.json().catch(() => ({}));
+          if (d?.stats && likeCountEl) likeCountEl.textContent = fmtCompact(d.stats.likes || 0);
+        }
+      } catch {}
+    });
 
     controlsEl.querySelector('[data-up="back"]')?.addEventListener('click', () => seekBy(-15));
     controlsEl.querySelector('[data-up="fwd"]')?.addEventListener('click', () => seekBy(skipForwardSec));
@@ -276,6 +381,14 @@ export function mountUnifiedMediaStage({
     videoEl.addEventListener('loadedmetadata', () => {
       if (startSeconds > 5 && startSeconds < (videoEl.duration || 0) - 5) {
         videoEl.currentTime = startSeconds;
+      }
+      const h = videoEl.videoHeight || 0;
+      const resLabel = h >= 2160 ? '4K UHD' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p HD' : h >= 720 ? '720p HD' : '';
+      const metaElNow = controlsEl?.querySelector('[data-up="live-meta"]');
+      if (resLabel && metaElNow && !sleepEndsAt && !metaElNow.textContent.includes(resLabel)) {
+        metaElNow.textContent = metaElNow.textContent && !metaElNow.textContent.startsWith('Player v')
+          ? `${metaElNow.textContent} · ${resLabel}`
+          : resLabel;
       }
     });
     videoEl.addEventListener('ended', () => onEnded?.());
@@ -385,6 +498,7 @@ export function mountUnifiedMediaStage({
     destroy() {
       destroyed = true;
       clearSleep();
+      if (viewTimer) clearTimeout(viewTimer);
       if (pollTimer) clearInterval(pollTimer);
       if (bridgeMsgHandler) window.removeEventListener('message', bridgeMsgHandler);
       bridgeIframe = null;

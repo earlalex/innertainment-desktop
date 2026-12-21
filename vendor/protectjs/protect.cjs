@@ -1,4 +1,4 @@
-/*! ProtectJS v3.1.0 | (c) Earl Alexander | MIT License */
+/*! ProtectJS v3.2.0 | (c) Earl Alexander | MIT License */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -24,12 +24,15 @@ __export(protect_exports, {
   VERSION: () => VERSION,
   __Protect__: () => __Protect__,
   arrayOf: () => arrayOf,
+  clearProtectDiagnostics: () => clearProtectDiagnostics,
   compileSchema: () => compileSchema,
   compileValidator: () => compileValidator,
   configureProtect: () => configureProtect,
   createBoundary: () => createBoundary,
   createComputed: () => createComputed,
+  createPersistedSignal: () => createPersistedSignal,
   createReactiveStore: () => createReactiveStore,
+  createSelfHealingBoundary: () => createSelfHealingBoundary,
   createSignal: () => createSignal,
   default: () => protect_default,
   defineContract: () => defineContract,
@@ -37,6 +40,7 @@ __export(protect_exports, {
   discriminatedUnion: () => discriminatedUnion,
   email: () => email,
   getProtectConfig: () => getProtectConfig,
+  getProtectDiagnostics: () => getProtectDiagnostics,
   isValidTypeDescriptor: () => isValidTypeDescriptor,
   lazy: () => lazy,
   literal: () => literal,
@@ -46,6 +50,7 @@ __export(protect_exports, {
   oneOf: () => oneOf,
   optional: () => optional,
   pattern: () => pattern,
+  plainObject: () => plainObject,
   range: () => range,
   refine: () => refine,
   toPlain: () => toPlain,
@@ -54,7 +59,47 @@ __export(protect_exports, {
 module.exports = __toCommonJS(protect_exports);
 
 // src/shared.js
-var VERSION = "3.1.0";
+var VERSION = "3.2.0";
+var MAX_DIAGNOSTIC_EVENTS = 100;
+var DIAGNOSTICS_STATE = {
+  totalChecks: 0,
+  healedCount: 0,
+  violationCount: 0,
+  events: []
+};
+function recordProtectCheck() {
+  DIAGNOSTICS_STATE.totalChecks += 1;
+}
+function recordProtectDiagnostic(entry = {}) {
+  DIAGNOSTICS_STATE.violationCount += 1;
+  if (entry.healed) DIAGNOSTICS_STATE.healedCount += 1;
+  DIAGNOSTICS_STATE.events.push({
+    kind: String(entry.kind || "boundary"),
+    name: String(entry.name || "ProtectJS"),
+    message: String(entry.message || "Contract violation"),
+    healed: Boolean(entry.healed),
+    issues: Array.isArray(entry.issues) ? entry.issues.slice(0, 8) : [],
+    timestamp: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  if (DIAGNOSTICS_STATE.events.length > MAX_DIAGNOSTIC_EVENTS) {
+    DIAGNOSTICS_STATE.events.shift();
+  }
+}
+function getProtectDiagnostics() {
+  return Object.freeze({
+    version: VERSION,
+    totalChecks: DIAGNOSTICS_STATE.totalChecks,
+    healedCount: DIAGNOSTICS_STATE.healedCount,
+    violationCount: DIAGNOSTICS_STATE.violationCount,
+    recentEvents: DIAGNOSTICS_STATE.events.map((e) => ({ ...e, issues: [...e.issues] }))
+  });
+}
+function clearProtectDiagnostics() {
+  DIAGNOSTICS_STATE.totalChecks = 0;
+  DIAGNOSTICS_STATE.healedCount = 0;
+  DIAGNOSTICS_STATE.violationCount = 0;
+  DIAGNOSTICS_STATE.events.length = 0;
+}
 var RESERVED_INTERFACE_KEYS = /* @__PURE__ */ new Set([
   "__before",
   "__after",
@@ -787,6 +832,9 @@ function compileSchema(schema, schemaName = "BoundarySchema") {
     return { ok: true, data: input };
   };
 }
+function plainObject(label) {
+  return refine("object", (v) => isPlainObject(v), label || "plain object");
+}
 function validateBoundary(schema, input, schemaName = "Boundary") {
   return compileSchema(schema, schemaName)(input);
 }
@@ -799,8 +847,16 @@ function createBoundary(schema, handler, options = {}) {
   const policy = options.onViolation || "throw";
   const fallback = options.fallback;
   return function boundaryWrapper(input, ...rest) {
+    recordProtectCheck();
     const result = validator(input);
     if (!result.ok) {
+      recordProtectDiagnostic({
+        kind: "boundary",
+        name,
+        message: result.error?.message || "Contract violation",
+        healed: policy !== "throw",
+        issues: result.issues
+      });
       const handled = handleViolation(result.error, policy, {
         kind: "boundary",
         name,
@@ -810,6 +866,41 @@ function createBoundary(schema, handler, options = {}) {
       return handled.fallback;
     }
     return handler.call(this, result.data, ...rest);
+  };
+}
+function createSelfHealingBoundary(schema, healFn, options = {}) {
+  if (typeof healFn !== "function") {
+    throw new TypeError("[ProtectJS] createSelfHealingBoundary(schema, healFn) requires a healFn function.");
+  }
+  const name = options.name || healFn.name || "SelfHealingBoundary";
+  const validator = compileSchema(schema, name);
+  const stripProtected = options.stripProtected !== false;
+  const onHeal = options.onHeal || null;
+  const warn = options.warn === true;
+  return function selfHealingBoundaryWrapper(rawInput, ...rest) {
+    recordProtectCheck();
+    const candidate = stripProtected && isPlainObject(rawInput) ? toPlain(rawInput) : rawInput;
+    const result = validator(candidate);
+    if (result.ok) {
+      return isPlainObject(result.data) ? { ...result.data } : result.data;
+    }
+    recordProtectDiagnostic({
+      kind: "self_healing_boundary",
+      name,
+      message: result.error?.message || "Contract violation",
+      healed: true,
+      issues: result.issues
+    });
+    if (warn && typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(`[ProtectJS:${name}] Self-healed invalid payload -> ${result.error?.message}`);
+    }
+    if (typeof onHeal === "function") {
+      try {
+        onHeal(result.error, { kind: "self_healing_boundary", name, issues: result.issues, rawInput: candidate });
+      } catch {
+      }
+    }
+    return healFn.call(this, candidate, result.issues, result.error, ...rest);
   };
 }
 
@@ -1073,6 +1164,87 @@ function createReactiveStore(initialState, schema = null, options = {}) {
     toJSON() {
       return this.snapshot();
     }
+  };
+}
+function createPersistedSignal(storageKey, initialValue, typeDescriptor = null, options = {}) {
+  if (typeof storageKey !== "string" || !storageKey.trim()) {
+    throw new TypeError("[ProtectJS] createPersistedSignal(storageKey, initialValue) requires a non-empty storageKey.");
+  }
+  const check = typeDescriptor != null ? compileBasicValidator(typeDescriptor) : null;
+  const storageObj = options.storage === "session" ? typeof sessionStorage !== "undefined" ? sessionStorage : null : options.storage && typeof options.storage.getItem === "function" ? options.storage : typeof localStorage !== "undefined" ? localStorage : null;
+  let startValue = initialValue;
+  if (storageObj) {
+    try {
+      const raw = storageObj.getItem(storageKey);
+      if (raw !== null && raw !== void 0) {
+        const parsed = JSON.parse(raw);
+        if (check === null || check(parsed)) {
+          startValue = parsed;
+        } else {
+          try {
+            storageObj.setItem(storageKey, JSON.stringify(initialValue));
+          } catch {
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  const sig = createSignal(startValue, typeDescriptor, {
+    name: options.name || `PersistedSignal(${storageKey})`,
+    onViolation: options.onViolation
+  });
+  const persist = (val) => {
+    if (!storageObj) return;
+    try {
+      storageObj.setItem(storageKey, JSON.stringify(val));
+    } catch {
+    }
+  };
+  let onStorageEvent = null;
+  if (options.syncTabs !== false && typeof window !== "undefined" && typeof window.addEventListener === "function" && options.storage !== "session") {
+    onStorageEvent = (ev) => {
+      if (!ev || ev.key !== storageKey || ev.newValue == null) return;
+      try {
+        const next = JSON.parse(ev.newValue);
+        if (check === null || check(next)) {
+          sig.set(next);
+        }
+      } catch {
+      }
+    };
+    window.addEventListener("storage", onStorageEvent);
+  }
+  return {
+    get: () => sig.get(),
+    peek: () => sig.peek(),
+    get version() {
+      return sig.version;
+    },
+    set(nextValue) {
+      const prevVer = sig.version;
+      const out = sig.set(nextValue);
+      if (sig.version !== prevVer) {
+        persist(out);
+      }
+      return out;
+    },
+    update(updater) {
+      return this.set(updater(sig.peek()));
+    },
+    subscribe: (listener) => sig.subscribe(listener),
+    reset() {
+      const out = sig.set(initialValue);
+      persist(out);
+      return out;
+    },
+    dispose() {
+      if (onStorageEvent && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("storage", onStorageEvent);
+        onStorageEvent = null;
+      }
+    },
+    toJSON: () => sig.peek()
   };
 }
 
@@ -2046,16 +2218,20 @@ function __Protect__(allowExtend = false, BaseClass, options = {}) {
 __Protect__.VERSION = VERSION;
 __Protect__.configure = configureProtect;
 __Protect__.getConfig = getProtectConfig;
+__Protect__.getDiagnostics = getProtectDiagnostics;
+__Protect__.clearDiagnostics = clearProtectDiagnostics;
 __Protect__.defineContract = defineContract;
 __Protect__.compileValidator = compileValidator;
 __Protect__.compileSchema = compileSchema;
 __Protect__.validate = validateBoundary;
 __Protect__.boundary = createBoundary;
+__Protect__.selfHealingBoundary = createSelfHealingBoundary;
 __Protect__.literal = literal;
 __Protect__.oneOf = oneOf;
 __Protect__.arrayOf = arrayOf;
 __Protect__.optional = optional;
 __Protect__.nullable = nullable;
+__Protect__.plainObject = plainObject;
 __Protect__.discriminatedUnion = discriminatedUnion;
 __Protect__.lazy = lazy;
 __Protect__.refine = refine;
@@ -2065,6 +2241,7 @@ __Protect__.minLength = minLength;
 __Protect__.maxLength = maxLength;
 __Protect__.email = email;
 __Protect__.signal = createSignal;
+__Protect__.persistedSignal = createPersistedSignal;
 __Protect__.computed = createComputed;
 __Protect__.store = createReactiveStore;
 __Protect__.toPlain = toPlain;
@@ -2082,18 +2259,22 @@ var protect_default = __Protect__;
   VERSION,
   __Protect__,
   arrayOf,
+  clearProtectDiagnostics,
   compileSchema,
   compileValidator,
   configureProtect,
   createBoundary,
   createComputed,
+  createPersistedSignal,
   createReactiveStore,
+  createSelfHealingBoundary,
   createSignal,
   defineContract,
   describeValueType,
   discriminatedUnion,
   email,
   getProtectConfig,
+  getProtectDiagnostics,
   isValidTypeDescriptor,
   lazy,
   literal,
@@ -2103,13 +2284,14 @@ var protect_default = __Protect__;
   oneOf,
   optional,
   pattern,
+  plainObject,
   range,
   refine,
   toPlain,
   validateBoundary
 });
 /**
- * ProtectJS v3.1.0 — Internal Shared Primitives
+ * ProtectJS v3.2.0 — Internal Shared Primitives
  * @license MIT
  */
 /**

@@ -7,7 +7,7 @@ import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage, session }
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { VERSION as PROTECT_VERSION } from '../../vendor/protectjs/protect.esm.js';
+import { VERSION as PROTECT_VERSION } from '../../vendor/protectjs/protect.esm.min.js';
 import { SITE_ORIGIN, BILLING_PLANS, buildEntertainmentCatalog } from '../core/catalog.mjs';
 import { LibraryStore } from '../core/library-store.mjs';
 import { UpdaterService } from '../services/updater-service.mjs';
@@ -46,7 +46,7 @@ async function runLiveCatalogSync(notifyRenderer = true) {
   const result = await remoteSync.syncNow();
   catalog = remoteSync.getCatalog();
   const dashboard = library.buildPersonalizedDashboard(catalog);
-  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
+  if (notifyRenderer && (result.changed !== false || result.playerUpgraded || result.addedCount > 0) && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('catalog:updated', {
       ok: result.ok,
       syncStatus: result.status,
@@ -105,6 +105,7 @@ function createWindow() {
     height: 900,
     minWidth: 1020,
     minHeight: 680,
+    show: false,
     backgroundColor: '#05070B',
     title: 'Innertainment Media — Streaming, Podcasts & Audio',
     icon: appIcon,
@@ -119,6 +120,9 @@ function createWindow() {
   });
   mainWindow.setMenuBarVisibility(false);
   if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+  });
 
   mainWindow.loadFile(path.join(APP_ROOT, 'src', 'renderer', 'index.html'));
 }

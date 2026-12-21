@@ -347,6 +347,9 @@ html, body {
   display: flex;
   flex-direction: column;
   transition: transform 0.16s ease, border-color 0.16s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: 268px 265px;
+  contain: layout style;
 }
 .media-card:hover {
   transform: translateY(-3px);

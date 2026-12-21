@@ -9,8 +9,30 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import __Protect__ from '../../vendor/protectjs/protect.esm.js';
+import __Protect__, { createSelfHealingBoundary, plainObject } from '../../vendor/protectjs/protect.esm.min.js';
 import { formatDuration, formatWatchTimeHuman } from './catalog.mjs';
+
+const healLibraryState = createSelfHealingBoundary(
+  {
+    profile: plainObject(),
+    progress: plainObject(),
+    watchlist: 'Array',
+    favorites: 'Array',
+  },
+  (raw) => {
+    const def = buildDefaultState();
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return {
+      ...def,
+      ...src,
+      profile: { ...def.profile, ...(src.profile && typeof src.profile === 'object' && !Array.isArray(src.profile) ? src.profile : {}) },
+      progress: src.progress && typeof src.progress === 'object' && !Array.isArray(src.progress) ? src.progress : {},
+      watchlist: Array.isArray(src.watchlist) ? src.watchlist : def.watchlist,
+      favorites: Array.isArray(src.favorites) ? src.favorites : def.favorites,
+    };
+  },
+  { name: 'DesktopLibraryStore', stripProtected: true }
+);
 
 function buildDefaultState() {
   return {
@@ -44,25 +66,32 @@ export const LibraryStore = __Protect__(
         try {
           const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
           const def = buildDefaultState();
+          const healed = healLibraryState(parsed);
           this.__state = {
             ...def,
-            ...parsed,
-            profile: { ...def.profile, ...(parsed.profile || {}) },
-            progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
-            watchlist: Array.isArray(parsed.watchlist) ? parsed.watchlist : def.watchlist,
-            favorites: Array.isArray(parsed.favorites) ? parsed.favorites : def.favorites,
+            ...healed,
+            profile: { ...def.profile, ...(healed.profile || {}) },
+            progress: healed.progress || {},
+            watchlist: Array.isArray(healed.watchlist) ? healed.watchlist : def.watchlist,
+            favorites: Array.isArray(healed.favorites) ? healed.favorites : def.favorites,
           };
         } catch {
           this.__state = buildDefaultState();
         }
       } else {
-        this.__save();
+        this.__save(true);
       }
     }
 
-    __save() {
+    __save(immediate = false) {
       this.__state.updatedAt = new Date().toISOString();
-      fs.writeFileSync(this.filePath, JSON.stringify(this.__state, null, 2), 'utf8');
+      const serialized = JSON.stringify(this.__state, null, 2);
+      if (immediate) {
+        fs.writeFileSync(this.filePath, serialized, 'utf8');
+        return;
+      }
+      // Non-blocking async persistence so playback progress ticks never stall the Electron main thread
+      fs.promises.writeFile(this.filePath, serialized, 'utf8').catch(() => {});
     }
 
     getState() {

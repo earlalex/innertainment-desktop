@@ -10,10 +10,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import __Protect__ from '../../vendor/protectjs/protect.esm.js';
+import __Protect__ from '../../vendor/protectjs/protect.esm.min.js';
 import { SITE_ORIGIN, buildEntertainmentCatalog, parseDurationToSeconds } from '../core/catalog.mjs';
 
-const DEFAULT_PLAYER_VERSION = '2.0.0';
+const DEFAULT_PLAYER_VERSION = '2.0.4';
 
 function normalizeRemoteItem(raw, siteOrigin = SITE_ORIGIN) {
   if (!raw || typeof raw !== 'object') return null;
@@ -95,6 +95,8 @@ export const RemoteSyncService = __Protect__(
       this.cachePath = path.join(dataDir, 'remote-catalog-cache.json');
       this.__bundled = buildEntertainmentCatalog();
       this.__catalog = [...this.__bundled];
+      this.__etag = '';
+      this.__catalogSig = '';
       this.__meta = {
         source: 'bundled',
         catalogVersion: null,
@@ -134,10 +136,10 @@ export const RemoteSyncService = __Protect__(
       }
     }
 
-    __saveCache(rawPayload) {
+    async __saveCache(rawPayload) {
       try {
         fs.mkdirSync(this.dataDir, { recursive: true });
-        fs.writeFileSync(
+        await fs.promises.writeFile(
           this.cachePath,
           JSON.stringify({ ...rawPayload, cachedAt: new Date().toISOString() }, null, 2),
           'utf8'
@@ -162,18 +164,36 @@ export const RemoteSyncService = __Protect__(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
+        const reqHeaders = { Accept: 'application/json' };
+        if (this.__etag) reqHeaders['If-None-Match'] = this.__etag;
         const res = await fetch(endpoint, {
-          headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+          headers: reqHeaders,
           signal: controller.signal,
         });
         clearTimeout(timer);
+        if (res.status === 304) {
+          this.__meta.lastSyncedAt = new Date().toISOString();
+          return {
+            ok: true,
+            changed: false,
+            status: this.getStatus(),
+            catalog: this.getCatalog(),
+            playerUpgraded: false,
+            addedCount: 0,
+          };
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const etag = res.headers?.get?.('etag') || '';
+        if (etag) this.__etag = etag;
         const payload = await res.json();
         if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
           throw new Error('Remote media catalog returned empty payload');
         }
 
         const merged = mergeCatalogLists(payload.items, this.__bundled, this.siteOrigin);
+        const nextSig = `${merged.length}:${payload.playerVersion || ''}:${merged[0]?.id || ''}:${payload.liveCmsCount || 0}`;
+        const changed = nextSig !== this.__catalogSig || this.__meta.source !== 'live';
+        this.__catalogSig = nextSig;
         this.__catalog = merged;
         this.__meta = {
           source: 'live',
@@ -186,9 +206,10 @@ export const RemoteSyncService = __Protect__(
           totalItems: merged.length,
           lastError: null,
         };
-        this.__saveCache(payload);
+        if (changed) await this.__saveCache(payload);
         return {
           ok: true,
+          changed,
           status: this.getStatus(),
           catalog: this.getCatalog(),
           playerUpgraded: this.__meta.playerVersion !== prevPlayerVersion,

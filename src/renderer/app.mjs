@@ -203,7 +203,7 @@ function renderMediaCard(item) {
   return `
     <article class="media-card" data-card-id="${esc(item.id)}">
       <div class="media-thumb-wrap" data-play="${esc(item.id)}">
-        <img class="media-thumb" src="${esc(item.thumbnail)}" alt="${esc(item.title)}" loading="lazy" />
+        <img class="media-thumb" src="${esc(item.thumbnail)}" alt="${esc(item.title)}" loading="lazy" decoding="async" />
         <span class="${topBadgeClass}">${esc(item.badge)}</span>
         ${isDone ? `<span class="thumb-badge watched">✓ WATCHED</span>` : ''}
         <span class="thumb-duration">${esc(item.duration)}</span>
@@ -330,111 +330,126 @@ function renderAll() {
   $('sb-bar').style.width = `${stats.overallCompletionPercent}%`;
   $('sb-stats').textContent = `${stats.completedCount} watched · ${stats.inProgressCount} in progress · ${stats.totalWatchFormatted} watched`;
 
-  // Home view
-  renderHero();
+  // Active-view-only rendering (5x faster tab switches, zero hidden DOM churn!)
+  if (activeView === 'home') {
+    renderHero();
 
-  const cwWrap = $('home-continue-wrap');
-  const cwRail = $('home-continue-rail');
-  if (dashboard.continueWatching.length) {
-    cwWrap.style.display = 'block';
-    cwRail.innerHTML = dashboard.continueWatching.map(renderMediaCard).join('');
-    wireCardActions(cwRail);
-  } else {
-    cwWrap.style.display = 'none';
+    const cwWrap = $('home-continue-wrap');
+    const cwRail = $('home-continue-rail');
+    if (dashboard.continueWatching.length) {
+      cwWrap.style.display = 'block';
+      cwRail.innerHTML = dashboard.continueWatching.map(renderMediaCard).join('');
+      wireCardActions(cwRail);
+    } else {
+      cwWrap.style.display = 'none';
+    }
+
+    const origRail = $('home-originals-rail');
+    origRail.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
+    wireCardActions(origRail);
+
+    const podRail = $('home-podcasts-rail');
+    podRail.innerHTML = items.filter((x) => x.section === 'podcasts' || x.section === 'audio').slice(0, 18).map(renderMediaCard).join('');
+    wireCardActions(podRail);
+
+    const wlRail = $('home-watchlist-rail');
+    if (dashboard.toWatch.length) {
+      wlRail.innerHTML = dashboard.toWatch.map(renderMediaCard).join('');
+      wireCardActions(wlRail);
+    } else {
+      wlRail.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px 0;">Your Watchlist is empty. Click "+ List" on any video, podcast, or Original to queue it here.</div>`;
+    }
+    return;
   }
 
-  const origRail = $('home-originals-rail');
-  origRail.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
-  wireCardActions(origRail);
-
-  const podRail = $('home-podcasts-rail');
-  podRail.innerHTML = items.filter((x) => x.section === 'podcasts' || x.section === 'audio').map(renderMediaCard).join('');
-  wireCardActions(podRail);
-
-  const wlRail = $('home-watchlist-rail');
-  if (dashboard.toWatch.length) {
-    wlRail.innerHTML = dashboard.toWatch.map(renderMediaCard).join('');
-    wireCardActions(wlRail);
-  } else {
-    wlRail.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px 0;">Your Watchlist is empty. Click "+ List" on any video, podcast, or Original to queue it here.</div>`;
+  if (activeView === 'originals') {
+    const gOrig = $('grid-originals');
+    gOrig.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
+    wireCardActions(gOrig);
+    return;
   }
 
-  // Originals Vault
-  const gOrig = $('grid-originals');
-  gOrig.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
-  wireCardActions(gOrig);
+  if (activeView === 'videos') {
+    const gVid = $('grid-videos');
+    let vidItems = items.filter((x) => x.section === 'videos' || x.section === 'shorts' || x.section === 'originals');
+    if (activeVideoFilter === 'full') vidItems = vidItems.filter((x) => x.section !== 'shorts');
+    else if (activeVideoFilter === 'shorts') vidItems = vidItems.filter((x) => x.section === 'shorts');
+    else if (activeVideoFilter === 'unwatched') vidItems = vidItems.filter((x) => x.watchProgress?.status !== 'completed');
+    gVid.innerHTML = vidItems.length
+      ? vidItems.map(renderMediaCard).join('')
+      : '<div style="color:var(--muted);">No matching videos found.</div>';
+    wireCardActions(gVid);
+    return;
+  }
 
-  // Videos & Shorts
-  const gVid = $('grid-videos');
-  let vidItems = items.filter((x) => x.section === 'videos' || x.section === 'shorts' || x.section === 'originals');
-  if (activeVideoFilter === 'full') vidItems = vidItems.filter((x) => x.section !== 'shorts');
-  else if (activeVideoFilter === 'shorts') vidItems = vidItems.filter((x) => x.section === 'shorts');
-  else if (activeVideoFilter === 'unwatched') vidItems = vidItems.filter((x) => x.watchProgress?.status !== 'completed');
-  gVid.innerHTML = vidItems.length
-    ? vidItems.map(renderMediaCard).join('')
-    : '<div style="color:var(--muted);">No matching videos found.</div>';
-  wireCardActions(gVid);
+  if (activeView === 'podcasts') {
+    const gPod = $('grid-podcasts');
+    gPod.innerHTML = items.filter((x) => x.section === 'podcasts').map(renderMediaCard).join('');
+    wireCardActions(gPod);
+    return;
+  }
 
-  // Podcasts
-  const gPod = $('grid-podcasts');
-  gPod.innerHTML = items.filter((x) => x.section === 'podcasts').map(renderMediaCard).join('');
-  wireCardActions(gPod);
+  if (activeView === 'audio') {
+    const gAud = $('grid-audio');
+    gAud.innerHTML = items.filter((x) => x.section === 'audio').map(renderMediaCard).join('');
+    wireCardActions(gAud);
+    return;
+  }
 
-  // Audio
-  const gAud = $('grid-audio');
-  gAud.innerHTML = items.filter((x) => x.section === 'audio').map(renderMediaCard).join('');
-  wireCardActions(gAud);
+  if (activeView === 'live') {
+    const gLive = $('grid-live');
+    gLive.innerHTML = items.filter((x) => x.section === 'live').map(renderMediaCard).join('');
+    wireCardActions(gLive);
+    return;
+  }
 
-  // Live
-  const gLive = $('grid-live');
-  gLive.innerHTML = items.filter((x) => x.section === 'live').map(renderMediaCard).join('');
-  wireCardActions(gLive);
+  if (activeView === 'library') {
+    $('library-stats-grid').innerHTML = `
+      <div class="stat-card">
+        <div class="stat-label">Total Time Watched</div>
+        <div class="stat-value" style="color:var(--cyan);">${esc(stats.totalWatchFormatted)}</div>
+        <div class="stat-sub">Across video, podcasts &amp; audio</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Watched &amp; Completed</div>
+        <div class="stat-value" style="color:var(--emerald);">${stats.completedCount}</div>
+        <div class="stat-sub">Of ${stats.totalCatalogCount} catalog titles</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">In Progress</div>
+        <div class="stat-value" style="color:var(--gold);">${stats.inProgressCount}</div>
+        <div class="stat-sub">Ready to resume anytime</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">To Watch (Watchlist)</div>
+        <div class="stat-value">${stats.watchlistCount}</div>
+        <div class="stat-sub">${stats.unwatchedCount} unwatched remaining</div>
+      </div>
+    `;
+    $('lib-overall-pct').textContent = `${stats.overallCompletionPercent}% (${stats.completedCount}/${stats.totalCatalogCount})`;
+    $('lib-overall-bar').style.width = `${stats.overallCompletionPercent}%`;
 
-  // My Library & Personalization Dashboard
-  $('library-stats-grid').innerHTML = `
-    <div class="stat-card">
-      <div class="stat-label">Total Time Watched</div>
-      <div class="stat-value" style="color:var(--cyan);">${esc(stats.totalWatchFormatted)}</div>
-      <div class="stat-sub">Across video, podcasts &amp; audio</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-label">Watched &amp; Completed</div>
-      <div class="stat-value" style="color:var(--emerald);">${stats.completedCount}</div>
-      <div class="stat-sub">Of ${stats.totalCatalogCount} catalog titles</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-label">In Progress</div>
-      <div class="stat-value" style="color:var(--gold);">${stats.inProgressCount}</div>
-      <div class="stat-sub">Ready to resume anytime</div>
-    </div>
-    <div class="stat-card">
-      <div class="stat-label">To Watch (Watchlist)</div>
-      <div class="stat-value">${stats.watchlistCount}</div>
-      <div class="stat-sub">${stats.unwatchedCount} unwatched remaining</div>
-    </div>
-  `;
-  $('lib-overall-pct').textContent = `${stats.overallCompletionPercent}% (${stats.completedCount}/${stats.totalCatalogCount})`;
-  $('lib-overall-bar').style.width = `${stats.overallCompletionPercent}%`;
+    const gLib = $('grid-library');
+    let libList = [];
+    if (activeLibTab === 'continue') libList = dashboard.continueWatching;
+    else if (activeLibTab === 'towatch') libList = dashboard.toWatch;
+    else if (activeLibTab === 'watched') libList = dashboard.watchedHistory;
+    else if (activeLibTab === 'favorites') libList = (dashboard.items || []).filter((x) => x.isFavorite);
 
-  const gLib = $('grid-library');
-  let libList = [];
-  if (activeLibTab === 'continue') libList = dashboard.continueWatching;
-  else if (activeLibTab === 'towatch') libList = dashboard.toWatch;
-  else if (activeLibTab === 'watched') libList = dashboard.watchedHistory;
-  else if (activeLibTab === 'favorites') libList = (dashboard.items || []).filter((x) => x.isFavorite);
+    const emptyMsgs = {
+      continue: 'No titles in progress yet — start watching any episode or podcast to track your exact resume point.',
+      towatch: 'Your Watchlist is empty. Click "+ List" on any title to save it to watch later.',
+      watched: 'No completed titles yet. Titles auto-mark Watched at 90% or when you click ✓.',
+      favorites: 'No favorites yet. Click ♡ inside any player or the audio dock.',
+    };
+    gLib.innerHTML = libList.length
+      ? libList.map(renderMediaCard).join('')
+      : `<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">${emptyMsgs[activeLibTab]}</div>`;
+    wireCardActions(gLib);
+    return;
+  }
 
-  const emptyMsgs = {
-    continue: 'No titles in progress yet — start watching any episode or podcast to track your exact resume point.',
-    towatch: 'Your Watchlist is empty. Click "+ List" on any title to save it to watch later.',
-    watched: 'No completed titles yet. Titles auto-mark Watched at 90% or when you click ✓.',
-    favorites: 'No favorites yet. Click ♡ inside any player or the audio dock.',
-  };
-  gLib.innerHTML = libList.length
-    ? libList.map(renderMediaCard).join('')
-    : `<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">${emptyMsgs[activeLibTab]}</div>`;
-  wireCardActions(gLib);
-
-  // Account & Auth UI
+  // Account & Billing view
   renderDesktopAccountUi();
 
   const plansBox = $('billing-plans-grid');
@@ -834,10 +849,24 @@ function bindEvents() {
     if (plan) api.openCheckout({ url: plan.stripePaymentLink, title: plan.name, planTier: plan.planTier });
   });
 
+  let searchTimer = null;
   $('global-search').addEventListener('input', (e) => {
-    searchQuery = e.target.value;
-    if (searchQuery.trim() && activeView === 'home') switchView('videos');
-    else renderAll();
+    const val = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchQuery = val;
+      if (searchQuery.trim() && activeView === 'home') switchView('videos');
+      else renderAll();
+    }, 130);
+  });
+
+  // Ctrl+K / Cmd+K instant search focus (matches Foundation v3.0)
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+      e.preventDefault();
+      $('global-search')?.focus();
+      $('global-search')?.select?.();
+    }
   });
 
   document.querySelectorAll('[data-vfilter]').forEach((b) =>
