@@ -592,6 +592,14 @@ async function openTheater(item) {
     controlsEl: $('theater-uplayer-controls'),
     item,
     startSeconds: startSec,
+    apiOrigin: siteOrigin,
+    isAuthenticated: () => Boolean(currentAccount?.uid),
+    getAuthToken: async () => (api?.auth?.getIdToken ? await api.auth.getIdToken() : ''),
+    onRequireAuth: (msg) => {
+      toast(msg || 'Sign in to like or comment on content.', 'info');
+      closeTheater(true);
+      switchView('account');
+    },
     onProgress: async (cur, dur) => {
       if (!activeTheaterItem) return;
       const c = Math.floor(cur || 0);

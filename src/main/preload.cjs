@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
     updateDetails: (payload) => ipcRenderer.invoke('auth:update-details', payload),
     sendPasswordReset: (email) => ipcRenderer.invoke('auth:reset-password', email),
     syncLibrary: () => ipcRenderer.invoke('auth:sync-library'),
+    getIdToken: () => ipcRenderer.invoke('auth:get-id-token'),
     signOut: () => ipcRenderer.invoke('auth:signout'),
   },
 

@@ -142,6 +142,10 @@ export const FirebaseAccountService = __Protect__(
       return this.__fbConfig;
     }
 
+    async getIdToken() {
+      return this.__ensureFreshIdToken();
+    }
+
     async __ensureFreshIdToken() {
       if (!this.__session?.refreshToken) return '';
       if (this.__session.idToken && Date.now() < (this.__session.expiresAt || 0) - 60_000) {

@@ -213,6 +213,7 @@ function registerIpc() {
   });
   ipcMain.handle('auth:reset-password', async (_e, email) => accounts.sendPasswordReset(email));
   ipcMain.handle('auth:sync-library', async () => accounts.syncWatchLibrary(library.getState()));
+  ipcMain.handle('auth:get-id-token', async () => accounts.getIdToken());
   ipcMain.handle('auth:signout', () => {
     accounts.signOut();
     library.updateProfile({ displayName: 'Guest Viewer', email: '', planTier: 'free' });

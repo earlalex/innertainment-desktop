@@ -10,7 +10,7 @@
  * and Mobile app automatically receives the upgraded Video, Podcast & Music player on next launch!
  */
 
-export const PLAYER_ENGINE_VERSION = '2.0.4';
+export const PLAYER_ENGINE_VERSION = '2.0.5';
 const REMOTE_PLAYER_ORIGIN = 'https://innertainment.media';
 const META_MEM_CACHE = new Map();
 const ENG_MEM_CACHE = new Map();
@@ -90,6 +90,10 @@ export function mountUnifiedMediaStage({
   onEnded,
   onNext,
   onAudioFallback,
+  getAuthToken,
+  isAuthenticated,
+  onRequireAuth,
+  apiOrigin,
 }) {
   if (!stageEl || !item) return { destroy() {} };
 
@@ -109,6 +113,7 @@ export function mountUnifiedMediaStage({
   let audioOnlyMode = false;
   let destroyed = false;
 
+  const apiBase = String(apiOrigin || REMOTE_PLAYER_ORIGIN).replace(/\/+$/, '');
   const isPodcast = item.mediaType === 'podcast' || item.section === 'podcasts';
   const skipForwardSec = isPodcast ? 30 : 15;
   const isDirectVideo = Boolean(
@@ -260,10 +265,10 @@ export function mountUnifiedMediaStage({
 
       Promise.all([
         ytId && !META_MEM_CACHE.has(ytId)
-          ? fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-meta?ids=${encodeURIComponent(ytId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          ? fetch(`${apiBase}/api/video-meta?ids=${encodeURIComponent(ytId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
           : Promise.resolve(null),
         !cachedEng || Date.now() - (cachedEng._ts || 0) > 60_000
-          ? fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement?ids=${encodeURIComponent(itemId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          ? fetch(`${apiBase}/api/video-engagement?ids=${encodeURIComponent(itemId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
           : Promise.resolve(null),
       ]).then(([metaRes, engRes]) => {
         if (destroyed) return;
@@ -285,7 +290,7 @@ export function mountUnifiedMediaStage({
           seen.add(itemId);
           sessionStorage.setItem('foundation_video_viewed_session_v1', JSON.stringify([...seen]));
         } catch {}
-        fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement`, {
+        fetch(`${apiBase}/api/video-engagement`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'view', videoId: itemId }),
@@ -296,24 +301,53 @@ export function mountUnifiedMediaStage({
 
     likeBtn?.addEventListener('click', async () => {
       if (!itemId) return;
+      const authed = typeof isAuthenticated === 'function' ? Boolean(isAuthenticated()) : Boolean(isAuthenticated);
+      let token = '';
+      if (typeof getAuthToken === 'function') {
+        try { token = String((await getAuthToken()) || '').trim(); } catch {}
+      }
+      if (!authed && !token) {
+        if (typeof onRequireAuth === 'function') {
+          onRequireAuth('Sign in to like this content.');
+        } else if (metaEl) {
+          metaEl.textContent = '🔒 Sign in to like';
+        }
+        return;
+      }
       const set = readLikes();
-      const nextLiked = !set.has(itemId);
+      const prevLiked = set.has(itemId);
+      const nextLiked = !prevLiked;
+      const prevCountText = likeCountEl ? likeCountEl.textContent : '0';
       if (nextLiked) set.add(itemId); else set.delete(itemId);
       try { localStorage.setItem('foundation_video_likes_v1', JSON.stringify([...set])); } catch {}
       likeBtn.classList.toggle('im-up-accent', nextLiked);
       if (likeCountEl) {
-        const cur = Number(String(likeCountEl.textContent || '0').replace(/[^0-9]/g, '')) || 0;
+        const cur = Number(String(prevCountText || '0').replace(/[^0-9]/g, '')) || 0;
         likeCountEl.textContent = fmtCompact(Math.max(0, cur + (nextLiked ? 1 : -1)));
       }
       try {
-        const r = await fetch(`${REMOTE_PLAYER_ORIGIN}/api/video-engagement`, {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const r = await fetch(`${apiBase}/api/video-engagement`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ action: nextLiked ? 'like' : 'unlike', videoId: itemId }),
         });
+        if (r.status === 401) {
+          // Revert optimistic state if server rejected auth
+          if (prevLiked) set.add(itemId); else set.delete(itemId);
+          try { localStorage.setItem('foundation_video_likes_v1', JSON.stringify([...set])); } catch {}
+          likeBtn.classList.toggle('im-up-accent', prevLiked);
+          if (likeCountEl) likeCountEl.textContent = prevCountText;
+          if (typeof onRequireAuth === 'function') onRequireAuth('Please sign in to like this content.');
+          return;
+        }
         if (r.ok) {
           const d = await r.json().catch(() => ({}));
-          if (d?.stats && likeCountEl) likeCountEl.textContent = fmtCompact(d.stats.likes || 0);
+          if (d?.stats) {
+            ENG_MEM_CACHE.set(itemId, { ...d.stats, _ts: Date.now() });
+            if (likeCountEl) likeCountEl.textContent = fmtCompact(d.stats.likes || 0);
+          }
         }
       } catch {}
     });
