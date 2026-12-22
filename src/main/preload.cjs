@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
   resetProgress: (itemId) => ipcRenderer.invoke('library:reset-progress', itemId),
   toggleWatchlist: (itemId) => ipcRenderer.invoke('library:toggle-watchlist', itemId),
   toggleFavorite: (itemId) => ipcRenderer.invoke('library:toggle-favorite', itemId),
+  setPersonalization: (enabled) => ipcRenderer.invoke('library:set-personalization', enabled),
+  resetPersonalization: () => ipcRenderer.invoke('library:reset-personalization'),
   updateProfile: (patch) => ipcRenderer.invoke('library:update-profile', patch),
   unlockToken: (itemId, hours = 72) => ipcRenderer.invoke('library:unlock-token', { itemId, hours }),
 

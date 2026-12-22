@@ -344,6 +344,19 @@ function renderAll() {
       cwWrap.style.display = 'none';
     }
 
+    const fyWrap = $('home-foryou-wrap');
+    const fyRail = $('home-foryou-rail');
+    const recItems = !searchQuery.trim() && Array.isArray(dashboard.recommendedForYou) ? dashboard.recommendedForYou : [];
+    if (fyWrap && fyRail) {
+      if (recItems.length) {
+        fyWrap.style.display = 'block';
+        fyRail.innerHTML = recItems.map(renderMediaCard).join('');
+        wireCardActions(fyRail);
+      } else {
+        fyWrap.style.display = 'none';
+      }
+    }
+
     const origRail = $('home-originals-rail');
     origRail.innerHTML = items.filter((x) => x.section === 'originals').map(renderMediaCard).join('');
     wireCardActions(origRail);
@@ -428,6 +441,18 @@ function renderAll() {
     `;
     $('lib-overall-pct').textContent = `${stats.overallCompletionPercent}% (${stats.completedCount}/${stats.totalCatalogCount})`;
     $('lib-overall-bar').style.width = `${stats.overallCompletionPercent}%`;
+
+    const pers = dashboard.personalization || { enabled: true, topTopics: [] };
+    const persToggle = $('lib-pers-toggle');
+    if (persToggle) persToggle.checked = pers.enabled !== false;
+    const persTopicsEl = $('lib-pers-topics');
+    if (persTopicsEl) {
+      persTopicsEl.innerHTML = pers.enabled === false
+        ? '<span>Personalization is paused on this desktop.</span>'
+        : pers.topTopics?.length
+          ? pers.topTopics.map((t) => `<span class="pill" style="color:var(--cyan);border-color:rgba(44,230,230,0.35);">#${esc(t.key)}</span>`).join('')
+          : '<span>Watch or bookmark titles to build your personal feed.</span>';
+    }
 
     const gLib = $('grid-library');
     let libList = [];
@@ -1040,6 +1065,20 @@ function bindEvents() {
     if (r?.dashboard) dashboard = r.dashboard;
     renderAll();
     toast('Signed out of Innertainment Media', 'info');
+  });
+
+  $('lib-pers-toggle')?.addEventListener('change', async (e) => {
+    if (!api.setPersonalization) return;
+    dashboard = await api.setPersonalization(Boolean(e.target.checked));
+    renderAll();
+    toast(e.target.checked ? 'On-device personalization enabled ✓' : 'Personalization paused', 'ok');
+  });
+
+  $('lib-pers-reset')?.addEventListener('click', async () => {
+    if (!api.resetPersonalization) return;
+    dashboard = await api.resetPersonalization();
+    renderAll();
+    toast('Taste profile reset ✓', 'info');
   });
 
   $('btn-portal-account').addEventListener('click', () => mountBillingPortal(`${siteOrigin}/account`));

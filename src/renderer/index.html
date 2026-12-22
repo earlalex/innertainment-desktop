@@ -22,7 +22,7 @@
         </div>
 
         <div class="search-wrap">
-          <input id="global-search" class="search-input" type="search" placeholder="Search D.F.E.C.T., Ascension Avenue, Kav Ticket, Shorts..." />
+          <input id="global-search" class="search-input" type="search" placeholder="Search D.F.E.C.T., Ascension Avenue, Kav Ticket, Shorts..." autocomplete="off" data-lpignore="true" />
         </div>
 
         <div class="topbar-right">
@@ -102,6 +102,14 @@
               <span class="section-sub">Pick up right where you left off</span>
             </div>
             <div class="media-rail" id="home-continue-rail"></div>
+          </div>
+
+          <div id="home-foryou-wrap" style="display:none;">
+            <div class="section-head">
+              <h2>✨ Recommended For You</h2>
+              <span class="section-sub">On-device taste profile · Zero server lag</span>
+            </div>
+            <div class="media-rail" id="home-foryou-rail"></div>
           </div>
 
           <div class="section-head">
@@ -206,6 +214,20 @@
               <span id="lib-overall-pct" style="font-family:var(--mono);font-size:12px;color:var(--cyan);font-weight:700;">0%</span>
             </div>
             <div class="mini-bar" style="height:8px;"><div class="mini-bar-fill" id="lib-overall-bar" style="width:0%;"></div></div>
+          </div>
+
+          <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 18px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+            <div style="min-width:220px;flex:1;">
+              <strong style="font-size:13px;display:block;margin-bottom:4px;">✨ On-Device Personalization</strong>
+              <div id="lib-pers-topics" style="display:flex;flex-wrap:wrap;gap:6px;font-size:11.5px;color:var(--muted);">Watch or bookmark titles to build your personal feed.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                <input id="lib-pers-toggle" type="checkbox" checked />
+                <span>Enabled</span>
+              </label>
+              <button id="lib-pers-reset" class="btn sm" type="button">↺ Reset Tastes</button>
+            </div>
           </div>
 
           <div class="tab-bar" id="lib-tabs">

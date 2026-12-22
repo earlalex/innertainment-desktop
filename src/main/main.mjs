@@ -24,7 +24,29 @@ let accounts = null;
 let updater = null;
 let remoteSync = null;
 let syncTimer = null;
+let cloudLibrarySyncTimer = null;
+let lastCloudLibrarySyncAt = 0;
 let catalog = [];
+
+function scheduleCloudLibrarySync(immediate = false) {
+  if (!accounts || !library) return;
+  const run = () => {
+    cloudLibrarySyncTimer = null;
+    lastCloudLibrarySyncAt = Date.now();
+    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+  };
+  if (immediate || Date.now() - lastCloudLibrarySyncAt >= 30000) {
+    if (cloudLibrarySyncTimer) {
+      clearTimeout(cloudLibrarySyncTimer);
+      cloudLibrarySyncTimer = null;
+    }
+    run();
+    return;
+  }
+  if (!cloudLibrarySyncTimer) {
+    cloudLibrarySyncTimer = setTimeout(run, 30000);
+  }
+}
 
 function initServices() {
   const dataDir = path.join(app.getPath('userData'), 'innertainment-media-desktop');
@@ -236,32 +258,54 @@ function registerIpc() {
     }
   });
 
-  // Personalization, Watch Progress & Watchlist IPC
+  // Personalization, Watch Progress & Watchlist IPC (debounced cloud sync prevents Firestore write storms)
   ipcMain.handle('library:dashboard', () => library.buildPersonalizedDashboard(catalog));
   ipcMain.handle('library:record-progress', (_e, payload) => {
     library.recordProgress(payload || {});
-    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+    const item = catalog.find((x) => x.id === payload?.itemId);
+    if (item && Number(payload?.deltaSeconds || 0) >= 3) {
+      library.recordAffinitySignal(item, 0.5);
+    }
+    scheduleCloudLibrarySync(false);
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:mark-completed', (_e, { itemId, durationSeconds }) => {
     library.markCompleted(itemId, durationSeconds);
-    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+    const item = catalog.find((x) => x.id === itemId);
+    if (item) library.recordAffinitySignal(item, 3);
+    scheduleCloudLibrarySync(true);
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:reset-progress', (_e, itemId) => {
     library.resetProgress(itemId);
-    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+    scheduleCloudLibrarySync(true);
     return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:toggle-watchlist', (_e, itemId) => {
     const r = library.toggleWatchlist(itemId);
-    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+    if (r.inWatchlist) {
+      const item = catalog.find((x) => x.id === itemId);
+      if (item) library.recordAffinitySignal(item, 2.5);
+    }
+    scheduleCloudLibrarySync(true);
     return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
   });
   ipcMain.handle('library:toggle-favorite', (_e, itemId) => {
     const r = library.toggleFavorite(itemId);
-    accounts.syncWatchLibrary(library.getState()).catch(() => {});
+    if (r.isFavorite) {
+      const item = catalog.find((x) => x.id === itemId);
+      if (item) library.recordAffinitySignal(item, 3);
+    }
+    scheduleCloudLibrarySync(true);
     return { ...r, dashboard: library.buildPersonalizedDashboard(catalog) };
+  });
+  ipcMain.handle('library:set-personalization', (_e, enabled) => {
+    library.setPersonalizationEnabled(Boolean(enabled));
+    return library.buildPersonalizedDashboard(catalog);
+  });
+  ipcMain.handle('library:reset-personalization', () => {
+    library.resetPersonalization();
+    return library.buildPersonalizedDashboard(catalog);
   });
   ipcMain.handle('library:update-profile', (_e, patch) => {
     library.updateProfile(patch || {});

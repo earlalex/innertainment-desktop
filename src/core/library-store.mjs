@@ -12,12 +12,33 @@ import path from 'node:path';
 import __Protect__, { createSelfHealingBoundary, plainObject } from '../../vendor/protectjs/protect.esm.min.js';
 import { formatDuration, formatWatchTimeHuman } from './catalog.mjs';
 
+const AFFINITY_HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000;
+
+function decayAffinityScore(entry, now = Date.now()) {
+  const score = Number(entry?.score ?? entry ?? 0);
+  const ts = Number(entry?.ts || now);
+  if (!Number.isFinite(score) || score <= 0) return 0;
+  return score * Math.pow(0.5, Math.max(0, now - ts) / AFFINITY_HALF_LIFE_MS);
+}
+
+function extractItemTags(item) {
+  if (!item || typeof item !== 'object') return [];
+  const out = new Set();
+  if (item.section) out.add(String(item.section).toLowerCase());
+  if (item.mediaType) out.add(String(item.mediaType).toLowerCase());
+  if (item.category) out.add(String(item.category).toLowerCase().trim());
+  if (item.badge) out.add(String(item.badge).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+  if (Array.isArray(item.tags)) item.tags.forEach((t) => { if (t) out.add(String(t).toLowerCase().trim()); });
+  return Array.from(out).filter((t) => t && t.length >= 2);
+}
+
 const healLibraryState = createSelfHealingBoundary(
   {
     profile: plainObject(),
     progress: plainObject(),
     watchlist: 'Array',
     favorites: 'Array',
+    personalization: plainObject(),
   },
   (raw) => {
     const def = buildDefaultState();
@@ -29,6 +50,10 @@ const healLibraryState = createSelfHealingBoundary(
       progress: src.progress && typeof src.progress === 'object' && !Array.isArray(src.progress) ? src.progress : {},
       watchlist: Array.isArray(src.watchlist) ? src.watchlist : def.watchlist,
       favorites: Array.isArray(src.favorites) ? src.favorites : def.favorites,
+      personalization: {
+        ...def.personalization,
+        ...(src.personalization && typeof src.personalization === 'object' && !Array.isArray(src.personalization) ? src.personalization : {}),
+      },
     };
   },
   { name: 'DesktopLibraryStore', stripProtected: true }
@@ -46,6 +71,10 @@ function buildDefaultState() {
     progress: {}, // itemId -> { positionSeconds, durationSeconds, percentWatched, status, lastWatchedAt, completedAt, playCount, totalTimeWatchedSeconds }
     watchlist: ['im-dfect-prologue', 'im-podcast-ascension-s1e1', 'im-dfect-s1e1'],
     favorites: ['im-audio-kav-automaton'],
+    personalization: {
+      enabled: true,
+      affinities: {},
+    },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -74,6 +103,10 @@ export const LibraryStore = __Protect__(
             progress: healed.progress || {},
             watchlist: Array.isArray(healed.watchlist) ? healed.watchlist : def.watchlist,
             favorites: Array.isArray(healed.favorites) ? healed.favorites : def.favorites,
+            personalization: {
+              ...def.personalization,
+              ...(healed.personalization && typeof healed.personalization === 'object' ? healed.personalization : {}),
+            },
           };
         } catch {
           this.__state = buildDefaultState();
@@ -232,6 +265,39 @@ export const LibraryStore = __Protect__(
       return { isFavorite, favorites: [...this.__state.favorites] };
     }
 
+    recordAffinitySignal(item, weight = 1.5) {
+      const pers = this.__state.personalization || (this.__state.personalization = { enabled: true, affinities: {} });
+      if (pers.enabled === false) return structuredClone(pers);
+      const now = Date.now();
+      const aff = pers.affinities && typeof pers.affinities === 'object' ? pers.affinities : {};
+      for (const tag of extractItemTags(item)) {
+        const cur = decayAffinityScore(aff[tag], now);
+        aff[tag] = { score: Math.min(100, Number((cur + Number(weight || 1)).toFixed(2))), ts: now };
+      }
+      const trimmed = Object.entries(aff)
+        .map(([k, v]) => [k, { score: Number(decayAffinityScore(v, now).toFixed(2)), ts: now }])
+        .filter(([, v]) => v.score >= 0.1)
+        .sort((a, b) => b[1].score - a[1].score)
+        .slice(0, 24);
+      pers.affinities = Object.fromEntries(trimmed);
+      this.__save();
+      return structuredClone(pers);
+    }
+
+    setPersonalizationEnabled(enabled) {
+      const pers = this.__state.personalization || (this.__state.personalization = { enabled: true, affinities: {} });
+      pers.enabled = Boolean(enabled);
+      this.__save();
+      return structuredClone(pers);
+    }
+
+    resetPersonalization() {
+      const pers = this.__state.personalization || { enabled: true, affinities: {} };
+      this.__state.personalization = { enabled: pers.enabled !== false, affinities: {} };
+      this.__save();
+      return structuredClone(this.__state.personalization);
+    }
+
     mergeCloudWatchLibrary(cloudLib) {
       if (!cloudLib || typeof cloudLib !== 'object') return false;
       let changed = false;
@@ -336,8 +402,38 @@ export const LibraryStore = __Protect__(
       const overallCompletionPercent =
         totalCatalogCount > 0 ? Math.round((completedCount / totalCatalogCount) * 100) : 0;
 
+      // Zero-stress on-device affinity ranking (14-day exponential decay, 0 server calls)
+      const pers = this.__state.personalization || { enabled: true, affinities: {} };
+      const now = Date.now();
+      const aff = pers.affinities && typeof pers.affinities === 'object' ? pers.affinities : {};
+      const topTopics = pers.enabled !== false
+        ? Object.entries(aff)
+            .map(([key, val]) => ({ key, score: Number(decayAffinityScore(val, now).toFixed(2)) }))
+            .filter((x) => x.score >= 0.2)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 8)
+        : [];
+      const recommendedForYou = pers.enabled !== false && topTopics.length > 0
+        ? enriched
+            .filter((it) => it.watchProgress.status !== 'completed')
+            .map((it) => {
+              let score = 0;
+              for (const tag of extractItemTags(it)) score += decayAffinityScore(aff[tag], now);
+              if (it.inWatchlist) score += 1.5;
+              return { it, score };
+            })
+            .filter((x) => x.score > 0.25)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 10)
+            .map((x) => x.it)
+        : [];
+
       return {
         profile: this.getProfile(),
+        personalization: {
+          enabled: pers.enabled !== false,
+          topTopics,
+        },
         stats: {
           totalWatchSeconds,
           totalWatchFormatted: formatWatchTimeHuman(totalWatchSeconds),
@@ -348,6 +444,7 @@ export const LibraryStore = __Protect__(
           totalCatalogCount,
           overallCompletionPercent,
         },
+        recommendedForYou,
         continueWatching,
         toWatch,
         watchedHistory,

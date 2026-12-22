@@ -83,6 +83,25 @@ test('LibraryStore enforces ProtectJS encapsulation, tracks watch progress, Cont
   const dashAfter = store.buildPersonalizedDashboard(catalog);
   assert.equal(dashAfter.stats.completedCount, 0);
 
+  // Zero-stress on-device personalization ranking, opt-out & reset
+  const podcastSample = catalog.find((x) => x.section === 'podcasts');
+  store.recordAffinitySignal(podcastSample, 4);
+  const dashPers = store.buildPersonalizedDashboard(catalog);
+  assert.equal(dashPers.personalization.enabled, true);
+  assert.ok(dashPers.personalization.topTopics.some((t) => t.key === 'podcasts'));
+  assert.ok(dashPers.recommendedForYou.length > 0);
+  assert.equal(dashPers.recommendedForYou[0].section, 'podcasts');
+
+  store.setPersonalizationEnabled(false);
+  const dashOff = store.buildPersonalizedDashboard(catalog);
+  assert.equal(dashOff.personalization.enabled, false);
+  assert.equal(dashOff.recommendedForYou.length, 0);
+
+  store.setPersonalizationEnabled(true);
+  store.resetPersonalization();
+  const dashReset = store.buildPersonalizedDashboard(catalog);
+  assert.equal(dashReset.personalization.topTopics.length, 0);
+
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
