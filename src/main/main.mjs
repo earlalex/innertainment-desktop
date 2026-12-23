@@ -3,7 +3,7 @@
  * Built on Electron + ProtectJS v3.1 + Native GitHub Releases Auto-Updater.
  */
 
-import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage, session } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeImage, session, Menu } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,12 +138,20 @@ function createWindow() {
       nodeIntegration: false,
       webviewTag: true,
       sandbox: false,
+      spellcheck: false,
+      backgroundThrottling: true,
     },
   });
   mainWindow.setMenuBarVisibility(false);
   if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+  });
+  mainWindow.on('minimize', () => {
+    session.defaultSession.clearCache().catch(() => {});
+  });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   mainWindow.loadFile(path.join(APP_ROOT, 'src', 'renderer', 'index.html'));
@@ -350,25 +358,56 @@ function registerIpc() {
   });
 }
 
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=320');
+app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
+
 if (process.platform === 'win32') {
   app.setAppUserModelId('media.innertainment.desktop');
 }
 
-app.whenReady().then(() => {
-  configureYoutubeRefererGuard();
-  initServices();
-  registerIpc();
-  createWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      if (!mainWindow.isVisible()) mainWindow.show();
+      mainWindow.focus();
+    }
+  });
 
-  // Pull fresh live catalog & remote player manifest right after launch + every 5 minutes
-  setTimeout(() => runLiveCatalogSync(true).catch(() => {}), 1500);
-  syncTimer = setInterval(() => runLiveCatalogSync(true).catch(() => {}), 5 * 60 * 1000);
-});
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    configureYoutubeRefererGuard();
+    initServices();
+    registerIpc();
+    createWindow();
 
-app.on('window-all-closed', () => {
+    // Pull fresh live catalog & remote player manifest right after launch + every 10 minutes (skipped while minimized)
+    setTimeout(() => runLiveCatalogSync(true).catch(() => {}), 1500);
+    syncTimer = setInterval(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()) return;
+      runLiveCatalogSync(true).catch(() => {});
+    }, 10 * 60 * 1000);
+    if (typeof syncTimer.unref === 'function') syncTimer.unref();
+  });
+}
+
+function cleanupResources() {
   if (syncTimer) {
     clearInterval(syncTimer);
     syncTimer = null;
   }
+  if (cloudLibrarySyncTimer) {
+    clearTimeout(cloudLibrarySyncTimer);
+    cloudLibrarySyncTimer = null;
+  }
+}
+
+app.on('before-quit', cleanupResources);
+
+app.on('window-all-closed', () => {
+  cleanupResources();
   if (process.platform !== 'darwin') app.quit();
 });
