@@ -1132,6 +1132,28 @@ function bindEvents() {
     api.syncCatalogNow?.().catch(() => {});
   });
   window.addEventListener('offline', () => checkConnectivity(false));
+
+  // Frameless window controls
+  const wc = api.windowControls;
+  if (wc) {
+    const maxBtn = $('btn-win-max');
+    const setMaxIcon = (isMax) => {
+      if (!maxBtn) return;
+      maxBtn.title = isMax ? 'Restore' : 'Maximize';
+      maxBtn.setAttribute('aria-label', isMax ? 'Restore' : 'Maximize');
+      maxBtn.innerHTML = isMax
+        ? '<svg width="11" height="11" viewBox="0 0 12 12"><rect x="3.2" y="1.8" width="6.8" height="6.8" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="1.8" y="3.4" width="6.8" height="6.8" rx="1" fill="#080B12" stroke="currentColor" stroke-width="1.2"/></svg>'
+        : '<svg width="11" height="11" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+    };
+    $('btn-win-min')?.addEventListener('click', () => wc.minimize());
+    maxBtn?.addEventListener('click', async () => {
+      const r = await wc.toggleMaximize();
+      setMaxIcon(Boolean(r?.maximized));
+    });
+    $('btn-win-close')?.addEventListener('click', () => wc.close());
+    wc.onMaximizeChange?.(setMaxIcon);
+    wc.isMaximized?.().then((r) => setMaxIcon(Boolean(r?.maximized))).catch(() => {});
+  }
 }
 
 async function boot() {

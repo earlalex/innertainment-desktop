@@ -128,6 +128,7 @@ function createWindow() {
     minWidth: 1020,
     minHeight: 680,
     show: false,
+    frame: false,
     backgroundColor: '#05070B',
     title: 'Innertainment Media — Streaming, Podcasts & Audio',
     icon: appIcon,
@@ -144,6 +145,12 @@ function createWindow() {
   });
   mainWindow.setMenuBarVisibility(false);
   if (appIcon && !appIcon.isEmpty()) mainWindow.setIcon(appIcon);
+  mainWindow.on('maximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('win:maximized-changed', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('win:maximized-changed', false);
+  });
   mainWindow.once('ready-to-show', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
   });
@@ -355,6 +362,25 @@ function registerIpc() {
       return { ok: true };
     }
     return { ok: false };
+  });
+
+  // Frameless window controls
+  ipcMain.handle('win:minimize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+    return { ok: true };
+  });
+  ipcMain.handle('win:toggle-maximize', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, maximized: false };
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+    return { ok: true, maximized: mainWindow.isMaximized() };
+  });
+  ipcMain.handle('win:is-maximized', () => ({
+    maximized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()),
+  }));
+  ipcMain.handle('win:close', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+    return { ok: true };
   });
 }
 

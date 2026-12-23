@@ -63,4 +63,17 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
   },
 
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
+
+  // Frameless window controls
+  windowControls: {
+    minimize: () => ipcRenderer.invoke('win:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('win:toggle-maximize'),
+    isMaximized: () => ipcRenderer.invoke('win:is-maximized'),
+    close: () => ipcRenderer.invoke('win:close'),
+    onMaximizeChange: (cb) => {
+      const handler = (_e, isMax) => cb(Boolean(isMax));
+      ipcRenderer.on('win:maximized-changed', handler);
+      return () => ipcRenderer.removeListener('win:maximized-changed', handler);
+    },
+  },
 });

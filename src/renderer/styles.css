@@ -718,3 +718,50 @@ html, body {
   color: #fff;
   font-size: 12.5px;
 }
+
+/* Frameless Custom Titlebar & Window Controls */
+.app-shell {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.topbar {
+  -webkit-app-region: drag;
+  padding-right: 10px;
+}
+.topbar button,
+.topbar input,
+.topbar select,
+.topbar a,
+.topbar .pill,
+.topbar .search-wrap,
+.topbar .win-controls {
+  -webkit-app-region: no-drag;
+}
+.win-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+.win-btn {
+  width: 32px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.win-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.win-btn.win-close:hover {
+  background: #e11d48;
+  color: #ffffff;
+}
