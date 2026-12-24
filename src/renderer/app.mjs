@@ -156,7 +156,63 @@ function switchView(view) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   $('main-area').scrollTop = 0;
   if (view === 'billing') mountBillingPortal(`${siteOrigin}/account`);
+  if (view === 'shop') loadDesktopShop(false);
   renderAll();
+}
+
+let desktopShopItems = [];
+let desktopShopLoaded = false;
+let desktopShopFilter = 'all';
+
+async function loadDesktopShop(force = false) {
+  const grid = $('grid-shop');
+  if (!grid || !api.shop?.list) return;
+  if (!force && desktopShopLoaded) return renderDesktopShop();
+  grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">Syncing live Google Drive catalog &amp; official merch…</div>';
+  const res = await api.shop.list({ refresh: force }).catch(() => null);
+  desktopShopItems = Array.isArray(res?.items) ? res.items : [];
+  desktopShopLoaded = true;
+  renderDesktopShop();
+}
+
+function renderDesktopShop() {
+  const grid = $('grid-shop');
+  if (!grid) return;
+  const q = searchQuery.trim().toLowerCase();
+  const list = desktopShopItems.filter((p) => {
+    if (desktopShopFilter === 'handmade' && !p.isHandmade) return false;
+    if (desktopShopFilter === 'digital' && !p.isDigital) return false;
+    if (desktopShopFilter === 'physical' && p.isDigital) return false;
+    if (desktopShopFilter === 'drive' && p.source !== 'google_drive') return false;
+    if (q && !`${p.title} ${p.category} ${p.description || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (!list.length) {
+    grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">No products match this filter yet.</div>';
+    return;
+  }
+  grid.innerHTML = list.map((p) => {
+    const thumb = (p.images && p.images[0]) || `${siteOrigin}/assets/images/dfect-hero-chamber.jpg`;
+    const priceUsd = ((p.pricing?.basePrice ?? p.priceCents ?? 0) / 100).toFixed(2);
+    return `
+      <div class="media-card" style="cursor:pointer;" data-shop-slug="${esc(p.slug || p.id)}">
+        <div class="thumb-wrap">
+          <img src="${esc(thumb)}" alt="${esc(p.title)}" loading="lazy" />
+          <span class="badge-tl">${p.isHandmade ? '✨ HANDMADE' : p.isDigital ? '💾 DIGITAL' : esc(p.category || 'SHOP')}</span>
+          <span class="badge-br">$${priceUsd}</span>
+        </div>
+        <div class="card-body">
+          <div class="card-title">${esc(p.title)}</div>
+          <div class="card-sub">${esc(p.source === 'google_drive' ? 'Google Drive Catalog' : (p.category || 'Official Merch'))}${(p.images?.length || 0) > 1 ? ` · 📷 ${p.images.length} photos` : ''}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+  grid.querySelectorAll('[data-shop-slug]').forEach((card) => {
+    card.addEventListener('click', () => {
+      api.openExternal?.(`${siteOrigin}/detail?id=${encodeURIComponent(card.dataset.shopSlug)}`);
+    });
+  });
 }
 
 function getFilteredItems() {
@@ -1132,6 +1188,16 @@ function bindEvents() {
     api.syncCatalogNow?.().catch(() => {});
   });
   window.addEventListener('offline', () => checkConnectivity(false));
+
+  $('btn-shop-refresh')?.addEventListener('click', () => loadDesktopShop(true));
+  $('btn-shop-open-web')?.addEventListener('click', () => api.openExternal?.(`${siteOrigin}/shop`));
+  $('shop-filter-bar')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-sfilter]');
+    if (!btn) return;
+    desktopShopFilter = btn.dataset.sfilter;
+    $('shop-filter-bar').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    renderDesktopShop();
+  });
 
   // Frameless window controls
   const wc = api.windowControls;

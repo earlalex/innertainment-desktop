@@ -67,6 +67,9 @@
         <button class="nav-item" data-view="live" type="button">
           <span>🔴</span> <span>Live Arena</span>
         </button>
+        <button class="nav-item" data-view="shop" type="button">
+          <span>🛍️</span> <span>Shop &amp; Merch</span>
+        </button>
 
         <div class="nav-label">Personalization</div>
         <button class="nav-item" data-view="library" type="button">
@@ -249,6 +252,30 @@
           </div>
 
           <div class="media-grid" id="grid-library"></div>
+        </section>
+
+        <!-- SHOP & MERCH (LIVE GOOGLE DRIVE ETSY CATALOG + OFFICIAL MERCH) -->
+        <section class="view" id="view-shop">
+          <div class="section-head" style="margin-top:0;">
+            <div>
+              <h2>🛍️ Shop &amp; Merch Storefront</h2>
+              <div class="section-sub">Live Google Drive catalog &amp; official D.F.E.C.T. / Innertainment collectibles.</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="btn sm" id="btn-shop-refresh" type="button">↻ Refresh Drive Catalog</button>
+              <button class="btn sm gold" id="btn-shop-open-web" type="button">Open Full /shop ↗</button>
+            </div>
+          </div>
+          <div class="tab-bar" id="shop-filter-bar" style="margin-bottom:14px;">
+            <button class="tab-btn active" data-sfilter="all" type="button">All Items</button>
+            <button class="tab-btn" data-sfilter="handmade" type="button">✨ Handmade</button>
+            <button class="tab-btn" data-sfilter="physical" type="button">📦 Physical</button>
+            <button class="tab-btn" data-sfilter="digital" type="button">💾 Digital</button>
+            <button class="tab-btn" data-sfilter="drive" type="button">☁️ Drive Catalog</button>
+          </div>
+          <div class="media-grid" id="grid-shop">
+            <div style="color:var(--muted);font-size:13px;">Loading live storefront catalog…</div>
+          </div>
         </section>
 
         <!-- ACCOUNT & BILLING -->
