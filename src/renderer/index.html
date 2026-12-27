@@ -22,7 +22,7 @@
         </div>
 
         <div class="search-wrap">
-          <input id="global-search" class="search-input" type="search" placeholder="Search D.F.E.C.T., Ascension Avenue, Kav Ticket, Shorts..." autocomplete="off" data-lpignore="true" />
+          <input id="global-search" class="search-input" type="search" placeholder="Search D.F.E.C.T., Shop, Ascension Avenue, Shorts..." autocomplete="off" data-lpignore="true" />
         </div>
 
         <div class="topbar-right">
@@ -45,9 +45,9 @@
         </div>
       </header>
 
-      <!-- SLIM ENTERTAINMENT SIDEBAR -->
+      <!-- SLIM ENTERTAINMENT SIDEBAR (Visuals -> Shop -> Podcasts -> Audio) -->
       <aside class="sidebar">
-        <div class="nav-label">Stream</div>
+        <div class="nav-label">Visuals &amp; Shop</div>
         <button class="nav-item active" data-view="home" type="button">
           <span>🎬</span> <span>Home Cinema</span>
         </button>
@@ -58,17 +58,19 @@
         <button class="nav-item" data-view="videos" type="button">
           <span>📺</span> <span>Videos &amp; Shorts</span>
         </button>
-        <button class="nav-item" data-view="podcasts" type="button">
-          <span>🎙️</span> <span>Podcasts</span>
-        </button>
-        <button class="nav-item" data-view="audio" type="button">
-          <span>🎵</span> <span>Audio &amp; Music</span>
-        </button>
         <button class="nav-item" data-view="live" type="button">
           <span>🔴</span> <span>Live Arena</span>
         </button>
         <button class="nav-item" data-view="shop" type="button">
           <span>🛍️</span> <span>Shop &amp; Merch</span>
+        </button>
+
+        <div class="nav-label">Podcasts &amp; Audio</div>
+        <button class="nav-item" data-view="podcasts" type="button">
+          <span>🎙️</span> <span>Podcasts</span>
+        </button>
+        <button class="nav-item" data-view="audio" type="button">
+          <span>🎵</span> <span>Audio &amp; Music</span>
         </button>
 
         <div class="nav-label">Personalization</div>
@@ -132,8 +134,17 @@
           </div>
           <div class="media-rail" id="home-originals-rail"></div>
 
+          <div style="margin:18px 0;padding:16px 20px;border-radius:14px;background:linear-gradient(135deg,rgba(16,22,34,0.96),rgba(9,12,20,0.98));border:1px solid rgba(242,184,75,0.34);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+            <div>
+              <span class="pill gold" style="margin-bottom:4px;">OFFICIAL STOREFRONT · 68+ RELEASES</span>
+              <div style="font-size:16px;font-weight:800;color:#fff;margin-top:2px;">The Dibịa Tarot, Official D.F.E.C.T. Apparel, Streaming Passes &amp; Audio/Video Masters</div>
+              <div style="font-size:12px;color:var(--muted);">Browse collectibles, apparel, Academy workbooks &amp; direct digital masters right inside the Desktop App.</div>
+            </div>
+            <button class="btn sm gold" data-jump="shop" type="button">🛍️ Open Shop &amp; Merch →</button>
+          </div>
+
           <div class="section-head">
-            <h2>🎙️ Ascension Avenue Podcast &amp; Studio Audio</h2>
+            <h2>🎙️ Podcasts &amp; Conversations</h2>
             <button class="btn sm" data-jump="podcasts" type="button">Podcasts →</button>
           </div>
           <div class="media-rail" id="home-podcasts-rail"></div>
@@ -152,7 +163,7 @@
           <div class="section-head" style="margin-top:0;">
             <div>
               <h2>✦ Innertainment Originals Vault</h2>
-              <div class="section-sub">D.F.E.C.T. Originals, Director’s Cuts, Kav Ticket Specials &amp; Collector Deep Dives. Stream with All-Access ($4.95/mo) or 72-Hr Watch Tokens ($1.95).</div>
+              <div class="section-sub">D.F.E.C.T. Originals, Director’s Cuts, Studio Specials &amp; Collector Deep Dives. Stream with All-Access ($4.95/mo) or 72-Hr Watch Tokens ($1.95).</div>
             </div>
             <button class="btn sm gold" data-jump="billing" type="button">Unlock All-Access ($4.95/mo)</button>
           </div>
@@ -192,8 +203,8 @@
         <section class="view" id="view-audio">
           <div class="section-head" style="margin-top:0;">
             <div>
-              <h2>🎵 Audio &amp; Music — Kav Ticket &amp; Studio Masters</h2>
-              <div class="section-sub">Listen directly in the persistent desktop audio dock while browsing. Listen progress is tracked automatically.</div>
+              <h2>🎵 Audio &amp; Music — Studio Releases &amp; Permitted Artists</h2>
+              <div class="section-sub">Listen directly in the persistent desktop audio dock while browsing, or own direct digital masters in Shop &amp; Merch.</div>
             </div>
             <button class="btn sm gold" id="btn-buy-automaton" type="button">Own WAV + MP3 Master ($1.99)</button>
           </div>
@@ -259,7 +270,7 @@
           <div class="section-head" style="margin-top:0;">
             <div>
               <h2>🛍️ Shop &amp; Merch Storefront</h2>
-              <div class="section-sub">Official D.F.E.C.T. merch, The Dibịa Tarot, Ascension Avenue Academy, Kav Ticket masters &amp; live catalog sync.</div>
+              <div class="section-sub">Official D.F.E.C.T. collectibles &amp; apparel, The Dibịa Tarot, Ascension Avenue Academy, direct audio &amp; video masters &amp; live catalog sync.</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
               <button class="btn sm" id="btn-shop-refresh" type="button">↻ Sync Catalog</button>

@@ -45,11 +45,11 @@ export const BILLING_PLANS = [
     accent: '#2CE6E6',
     planTier: 'all_access',
     description:
-      'Unlimited desktop & web streaming to all Innertainment Originals (D.F.E.C.T.), Director’s Cuts, Ascension Avenue full video & audio podcasts, Kav Ticket visuals, and live member specials.',
+      'Unlimited desktop & web streaming to all Innertainment Originals (D.F.E.C.T.), Director’s Cuts, Ascension Avenue full video & audio podcasts, and live member specials.',
     features: [
       'Full access to D.F.E.C.T. & Innertainment Originals Vault',
       'Ad-free Ascension Avenue Podcast video & audio episodes',
-      'Kav Ticket studio visual sessions & Solfeggio streams',
+      'Solfeggio & binaural cinema streams + studio bonus sessions',
       'Synced Continue Watching, Watchlist & Watched History',
     ],
     stripePaymentLink: 'https://buy.stripe.com/bJeaEYdjVeEg79Z2dB38401',

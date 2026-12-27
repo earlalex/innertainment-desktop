@@ -214,8 +214,8 @@ function renderDesktopShop() {
     const priceLabel = cents <= 0 ? 'FREE' : `$${(cents / 100).toFixed(2)}${suffix}`;
     const buyUrl = p.paymentLinkUrl || `${siteOrigin}/detail?id=${encodeURIComponent(p.slug || p.id)}`;
     return `
-      <article class="media-card">
-        <div class="media-thumb-wrap" data-shop-slug="${esc(p.slug || p.id)}" style="aspect-ratio:4/3;">
+      <article class="media-card shop-card">
+        <div class="media-thumb-wrap shop-thumb-wrap" data-shop-slug="${esc(p.slug || p.id)}">
           <img class="media-thumb" src="${esc(thumb)}" alt="${esc(p.title)}" loading="lazy" decoding="async" />
           <span class="thumb-badge ${p.isDigital ? '' : 'vault'}">${esc(p.category || 'SHOP')}</span>
           <span class="thumb-duration" style="color:var(--gold);">${esc(priceLabel)}</span>

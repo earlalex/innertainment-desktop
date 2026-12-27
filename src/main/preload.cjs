@@ -64,7 +64,7 @@ contextBridge.exposeInMainWorld('innertainmentApp', {
 
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
 
-  // Live Google Drive Etsy Storefront & Official Merch Catalog
+  // Live Google Drive Direct Storefront & Official Merch Catalog
   shop: {
     list: (opts = {}) => ipcRenderer.invoke('shop:list', { refresh: Boolean(opts?.refresh) }),
   },
