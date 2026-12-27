@@ -254,21 +254,24 @@
           <div class="media-grid" id="grid-library"></div>
         </section>
 
-        <!-- SHOP & MERCH (LIVE GOOGLE DRIVE ETSY CATALOG + OFFICIAL MERCH) -->
+        <!-- SHOP & MERCH (OFFICIAL STOREFRONT, PRINTFUL MERCH & OPTIONAL DRIVE CATALOG) -->
         <section class="view" id="view-shop">
           <div class="section-head" style="margin-top:0;">
             <div>
               <h2>🛍️ Shop &amp; Merch Storefront</h2>
-              <div class="section-sub">Live Google Drive catalog &amp; official D.F.E.C.T. / Innertainment collectibles.</div>
+              <div class="section-sub">Official D.F.E.C.T. merch, The Dibịa Tarot, Ascension Avenue Academy, Kav Ticket masters &amp; live catalog sync.</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;">
-              <button class="btn sm" id="btn-shop-refresh" type="button">↻ Refresh Drive Catalog</button>
+              <button class="btn sm" id="btn-shop-refresh" type="button">↻ Sync Catalog</button>
               <button class="btn sm gold" id="btn-shop-open-web" type="button">Open Full /shop ↗</button>
             </div>
           </div>
           <div class="tab-bar" id="shop-filter-bar" style="margin-bottom:14px;">
             <button class="tab-btn active" data-sfilter="all" type="button">All Items</button>
-            <button class="tab-btn" data-sfilter="handmade" type="button">✨ Handmade</button>
+            <button class="tab-btn" data-sfilter="dfect" type="button">D.F.E.C.T.</button>
+            <button class="tab-btn" data-sfilter="tarot" type="button">Dibịa Tarot</button>
+            <button class="tab-btn" data-sfilter="academy" type="button">Passes &amp; Academy</button>
+            <button class="tab-btn" data-sfilter="music" type="button">Music</button>
             <button class="tab-btn" data-sfilter="physical" type="button">📦 Physical</button>
             <button class="tab-btn" data-sfilter="digital" type="button">💾 Digital</button>
             <button class="tab-btn" data-sfilter="drive" type="button">☁️ Drive Catalog</button>
@@ -276,6 +279,17 @@
           <div class="media-grid" id="grid-shop">
             <div style="color:var(--muted);font-size:13px;">Loading live storefront catalog…</div>
           </div>
+          <div id="desktop-shop-pager" style="margin-top:20px;display:flex;flex-direction:column;align-items:center;gap:10px;"></div>
+
+          <!-- Compact Studio Companion Gear bar (links cleanly to the public web storefront for Amazon Associates TOS compliance) -->
+          <aside style="margin-top:24px;padding:14px 18px;border-radius:14px;background:linear-gradient(135deg,rgba(14,19,30,0.96),rgba(8,11,18,0.98));border:1px solid rgba(242,184,75,0.24);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <span class="pill gold" style="margin-bottom:4px;">STUDIO COMPANION GEAR</span>
+              <div style="font-size:14px;font-weight:700;color:#fff;margin-top:2px;">Headphones for Solfeggio Audio, Sandalwood Malas, Tarot Cloths &amp; Studio Mics</div>
+              <div style="font-size:12px;color:var(--muted);">Browse our curated companion gear recommendations directly on innertainment.media/shop.</div>
+            </div>
+            <button class="btn sm cyan" id="btn-shop-companions" type="button">View Curated Gear on Web ↗</button>
+          </aside>
         </section>
 
         <!-- ACCOUNT & BILLING -->

@@ -364,53 +364,66 @@ function registerIpc() {
     return { ok: false };
   });
 
-  // Live Google Drive Etsy Storefront & Official Merch Catalog
+  // Live Official Storefront, Printful Merch & Optional Google Drive Catalog
   ipcMain.handle('shop:list', async (_e, { refresh = false } = {}) => {
     const items = [];
     const seen = new Set();
-    try {
-      const dr = await fetch(`${SITE_ORIGIN}/api/drive-products${refresh ? '?refresh=1' : ''}`, { signal: AbortSignal.timeout(8000) });
-      if (dr.ok) {
-        const dd = await dr.json().catch(() => null);
-        for (const p of dd?.products || []) {
-          const slug = String(p.slug || p.id || '');
-          if (!slug || seen.has(slug)) continue;
-          seen.add(slug);
-          items.push({
-            ...p,
-            slug,
-            source: 'google_drive',
-            images: (p.images || []).map((img) => (/^https?:\/\//i.test(img) ? img : `${SITE_ORIGIN}/${String(img).replace(/^\/+/, '')}`)),
-          });
-        }
+    const absUrl = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return `${SITE_ORIGIN}/assets/images/dfect-hero-chamber.jpg`;
+      if (/^https?:\/\//i.test(s)) return s;
+      return `${SITE_ORIGIN}/${s.replace(/^\.?\/+/, '')}`;
+    };
+    const fetchJson = async (url, timeoutMs = 8000) => {
+      try {
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { Accept: 'application/json' },
+          cache: refresh ? 'no-cache' : 'default',
+        });
+        if (!res.ok) return null;
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        if (ct && !ct.includes('json') && !ct.includes('text/plain')) return null;
+        return await res.json().catch(() => null);
+      } catch {
+        return null;
       }
-    } catch {}
-    try {
-      const mr = await fetch(`${SITE_ORIGIN}/data/merch-catalog.json`, { signal: AbortSignal.timeout(6000) });
-      if (mr.ok) {
-        const md = await mr.json().catch(() => null);
-        const list = Array.isArray(md) ? md : (md?.products || md?.items || []);
-        for (const p of list) {
-          const slug = String(p.slug || p.id || '');
-          if (!slug || seen.has(slug)) continue;
-          seen.add(slug);
-          const rawImg = p.image || p.thumbnail || (Array.isArray(p.images) ? p.images[0] : '');
-          const absImg = rawImg ? (/^https?:\/\//i.test(rawImg) ? rawImg : `${SITE_ORIGIN}/${String(rawImg).replace(/^\/+/, '')}`) : '';
-          items.push({
-            id: p.id || slug,
-            slug,
-            title: p.title || p.name || 'Innertainment Merch',
-            description: p.description || '',
-            category: p.category || 'Merch',
-            pricing: p.pricing || { basePrice: Math.round(Number(p.price || 0) * 100) },
-            images: absImg ? [absImg] : [],
-            isHandmade: Boolean(p.isHandmade),
-            isDigital: Boolean(p.isDigital),
-            source: 'merch',
-          });
-        }
-      }
-    } catch {}
+    };
+    const pushItem = (p, source) => {
+      const slug = String(p?.slug || p?.id || '').trim();
+      if (!slug || seen.has(slug)) return;
+      seen.add(slug);
+      const rawImg = p.image || p.thumbnail || (Array.isArray(p.images) ? p.images[0] : '');
+      const imgs = Array.isArray(p.images) && p.images.length ? p.images.map(absUrl) : [absUrl(rawImg)];
+      const isDigital =
+        p.isDigital === true ||
+        p.fulfillmentMode === 'digital' ||
+        /streaming|academy|music|digital/i.test(String(p.category || ''));
+      items.push({
+        id: p.id || slug,
+        slug,
+        title: p.title || p.name || 'Innertainment Release',
+        description: p.description || '',
+        category: p.category || 'D.F.E.C.T. Official',
+        tags: Array.isArray(p.tags) ? p.tags : [],
+        pricing: p.pricing || { basePrice: Math.round(Number(p.price || 0) * 100), currency: 'USD' },
+        paymentLinkUrl: p.pricing?.paymentLinkUrl || p.paymentLinkUrl || '',
+        images: imgs,
+        isHandmade: Boolean(p.isHandmade),
+        isDigital,
+        isPhysicalProduct: !isDigital,
+        source,
+      });
+    };
+
+    const dd = await fetchJson(`${SITE_ORIGIN}/api/drive-products${refresh ? '?refresh=1' : ''}`, 8000);
+    for (const p of dd?.products || []) pushItem(p, 'google_drive');
+
+    let sc = await fetchJson(`${SITE_ORIGIN}/shop-catalog.json`, 8000);
+    if (!sc) sc = await fetchJson(`${SITE_ORIGIN}/merch-catalog.json`, 6000);
+    const list = Array.isArray(sc) ? sc : (sc?.items || sc?.products || []);
+    for (const p of list) pushItem(p, 'storefront');
+
     return { ok: true, items, origin: SITE_ORIGIN };
   });
 

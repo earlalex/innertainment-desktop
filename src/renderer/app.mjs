@@ -160,59 +160,100 @@ function switchView(view) {
   renderAll();
 }
 
+const DESKTOP_SHOP_PAGE_SIZE = 12;
 let desktopShopItems = [];
 let desktopShopLoaded = false;
 let desktopShopFilter = 'all';
+let desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
 
 async function loadDesktopShop(force = false) {
   const grid = $('grid-shop');
   if (!grid || !api.shop?.list) return;
-  if (!force && desktopShopLoaded) return renderDesktopShop();
-  grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">Syncing live Google Drive catalog &amp; official merch…</div>';
+  if (!force && desktopShopLoaded && desktopShopItems.length > 0) return renderDesktopShop();
+  grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">Syncing official Innertainment storefront catalog…</div>';
   const res = await api.shop.list({ refresh: force }).catch(() => null);
   desktopShopItems = Array.isArray(res?.items) ? res.items : [];
-  desktopShopLoaded = true;
+  desktopShopLoaded = desktopShopItems.length > 0;
+  if (force) desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
   renderDesktopShop();
+  if (force && desktopShopItems.length) {
+    toast(`Synced ${desktopShopItems.length} storefront items ✓`, 'ok');
+  }
 }
 
 function renderDesktopShop() {
   const grid = $('grid-shop');
+  const pager = $('desktop-shop-pager');
   if (!grid) return;
   const q = searchQuery.trim().toLowerCase();
   const list = desktopShopItems.filter((p) => {
+    const hay = `${p.title} ${p.category} ${p.description || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+    if (desktopShopFilter === 'dfect' && !/d\.f\.e\.c\.t|character|faction|cabal|quip/i.test(hay)) return false;
+    if (desktopShopFilter === 'tarot' && !/tarot|dibịa|dibia/i.test(hay)) return false;
+    if (desktopShopFilter === 'academy' && !/streaming|pass|token|academy|workbook|ascended|elevate/i.test(hay)) return false;
+    if (desktopShopFilter === 'music' && !/music|master|kav/i.test(hay)) return false;
     if (desktopShopFilter === 'handmade' && !p.isHandmade) return false;
     if (desktopShopFilter === 'digital' && !p.isDigital) return false;
     if (desktopShopFilter === 'physical' && p.isDigital) return false;
     if (desktopShopFilter === 'drive' && p.source !== 'google_drive') return false;
-    if (q && !`${p.title} ${p.category} ${p.description || ''}`.toLowerCase().includes(q)) return false;
+    if (q && !hay.includes(q)) return false;
     return true;
   });
   if (!list.length) {
     grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">No products match this filter yet.</div>';
+    if (pager) pager.innerHTML = '';
     return;
   }
-  grid.innerHTML = list.map((p) => {
+  const visible = list.slice(0, desktopShopVisible);
+  const remaining = Math.max(0, list.length - visible.length);
+
+  grid.innerHTML = visible.map((p) => {
     const thumb = (p.images && p.images[0]) || `${siteOrigin}/assets/images/dfect-hero-chamber.jpg`;
-    const priceUsd = ((p.pricing?.basePrice ?? p.priceCents ?? 0) / 100).toFixed(2);
+    const cents = Number(p.pricing?.basePrice ?? p.priceCents ?? 0);
+    const suffix = p.pricing?.billingInterval === 'month' ? '/mo' : (p.pricing?.billingInterval === 'year' ? '/yr' : '');
+    const priceLabel = cents <= 0 ? 'FREE' : `$${(cents / 100).toFixed(2)}${suffix}`;
+    const buyUrl = p.paymentLinkUrl || `${siteOrigin}/detail?id=${encodeURIComponent(p.slug || p.id)}`;
     return `
-      <div class="media-card" style="cursor:pointer;" data-shop-slug="${esc(p.slug || p.id)}">
-        <div class="thumb-wrap">
-          <img src="${esc(thumb)}" alt="${esc(p.title)}" loading="lazy" />
-          <span class="badge-tl">${p.isHandmade ? '✨ HANDMADE' : p.isDigital ? '💾 DIGITAL' : esc(p.category || 'SHOP')}</span>
-          <span class="badge-br">$${priceUsd}</span>
+      <article class="media-card">
+        <div class="media-thumb-wrap" data-shop-slug="${esc(p.slug || p.id)}" style="aspect-ratio:4/3;">
+          <img class="media-thumb" src="${esc(thumb)}" alt="${esc(p.title)}" loading="lazy" decoding="async" />
+          <span class="thumb-badge ${p.isDigital ? '' : 'vault'}">${esc(p.category || 'SHOP')}</span>
+          <span class="thumb-duration" style="color:var(--gold);">${esc(priceLabel)}</span>
         </div>
-        <div class="card-body">
-          <div class="card-title">${esc(p.title)}</div>
-          <div class="card-sub">${esc(p.source === 'google_drive' ? 'Google Drive Catalog' : (p.category || 'Official Merch'))}${(p.images?.length || 0) > 1 ? ` · 📷 ${p.images.length} photos` : ''}</div>
+        <div class="media-body">
+          <div class="media-title" data-shop-slug="${esc(p.slug || p.id)}" style="cursor:pointer;">${esc(p.title)}</div>
+          <div class="media-meta">${esc(p.source === 'google_drive' ? 'Google Drive Catalog' : (p.isDigital ? 'Digital Release' : 'Print-to-Order Physical'))}${(p.images?.length || 0) > 1 ? ` · 📷 ${p.images.length}` : ''}</div>
+          <div class="media-actions" style="margin-top:auto;">
+            <button class="btn sm ${cents > 0 ? 'gold' : 'cyan'}" data-shop-buy="${esc(buyUrl)}" type="button">${cents <= 0 ? 'Claim Free ↗' : 'Buy Now ↗'}</button>
+            <button class="btn sm" data-shop-slug="${esc(p.slug || p.id)}" type="button">Details</button>
+          </div>
         </div>
-      </div>
+      </article>
     `;
   }).join('');
-  grid.querySelectorAll('[data-shop-slug]').forEach((card) => {
-    card.addEventListener('click', () => {
-      api.openExternal?.(`${siteOrigin}/detail?id=${encodeURIComponent(card.dataset.shopSlug)}`);
+
+  grid.querySelectorAll('[data-shop-slug]').forEach((el) => {
+    el.addEventListener('click', () => {
+      api.openExternal?.(`${siteOrigin}/detail?id=${encodeURIComponent(el.dataset.shopSlug)}`);
     });
   });
+  grid.querySelectorAll('[data-shop-buy]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      api.openExternal?.(btn.dataset.shopBuy);
+    });
+  });
+
+  if (pager) {
+    pager.innerHTML = `
+      <div style="font-size:12px;color:var(--muted);font-family:var(--mono);">Showing ${visible.length} of ${list.length} products</div>
+      ${remaining > 0 ? `<button id="btn-desktop-shop-more" class="btn sm primary" type="button">Load More Products (+${Math.min(DESKTOP_SHOP_PAGE_SIZE, remaining)} of ${remaining} remaining)</button>` : ''}
+    `;
+    $('btn-desktop-shop-more')?.addEventListener('click', () => {
+      desktopShopVisible += DESKTOP_SHOP_PAGE_SIZE;
+      renderDesktopShop();
+    });
+  }
 }
 
 function getFilteredItems() {
@@ -469,6 +510,11 @@ function renderAll() {
     const gLive = $('grid-live');
     gLive.innerHTML = items.filter((x) => x.section === 'live').map(renderMediaCard).join('');
     wireCardActions(gLive);
+    return;
+  }
+
+  if (activeView === 'shop') {
+    renderDesktopShop();
     return;
   }
 
@@ -1191,10 +1237,12 @@ function bindEvents() {
 
   $('btn-shop-refresh')?.addEventListener('click', () => loadDesktopShop(true));
   $('btn-shop-open-web')?.addEventListener('click', () => api.openExternal?.(`${siteOrigin}/shop`));
+  $('btn-shop-companions')?.addEventListener('click', () => api.openExternal?.(`${siteOrigin}/shop#amazon-curated-pane`));
   $('shop-filter-bar')?.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-sfilter]');
     if (!btn) return;
     desktopShopFilter = btn.dataset.sfilter;
+    desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
     $('shop-filter-bar').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
     renderDesktopShop();
   });
