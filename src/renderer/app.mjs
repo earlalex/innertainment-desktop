@@ -4,6 +4,8 @@
  * In-App Stripe Billing, Online Connectivity Check, and Native Auto-Updater.
  */
 
+import { mountSearchableDropdowns, attachInputAutocomplete } from './searchable-select.mjs';
+
 const api = window.innertainmentApp;
 const $ = (id) => document.getElementById(id);
 
@@ -16,6 +18,7 @@ let activeView = 'home';
 let activeVideoFilter = 'all';
 let activeLibTab = 'continue';
 let searchQuery = '';
+let shopSearchQuery = '';
 let heroIndex = 0;
 let heroTimer = null;
 
@@ -185,7 +188,7 @@ function renderDesktopShop() {
   const grid = $('grid-shop');
   const pager = $('desktop-shop-pager');
   if (!grid) return;
-  const q = searchQuery.trim().toLowerCase();
+  const q = (shopSearchQuery || searchQuery || '').trim().toLowerCase();
   const list = desktopShopItems.filter((p) => {
     const hay = `${p.title} ${p.category} ${p.description || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
     if (desktopShopFilter === 'dfect' && !/d\.f\.e\.c\.t|character|faction|cabal|quip/i.test(hay)) return false;
@@ -199,6 +202,14 @@ function renderDesktopShop() {
     if (q && !hay.includes(q)) return false;
     return true;
   });
+  const countEl = $('shop-search-count');
+  if (countEl) {
+    countEl.textContent = desktopShopItems.length
+      ? `${list.length} of ${desktopShopItems.length} items`
+      : '';
+  }
+  const clearBtn = $('btn-shop-search-clear');
+  if (clearBtn) clearBtn.style.display = shopSearchQuery.trim() ? 'inline-flex' : 'none';
   if (!list.length) {
     grid.innerHTML = '<div style="color:var(--muted);font-size:13px;">No products match this filter yet.</div>';
     if (pager) pager.innerHTML = '';
@@ -1238,6 +1249,88 @@ function bindEvents() {
   $('btn-shop-refresh')?.addEventListener('click', () => loadDesktopShop(true));
   $('btn-shop-open-web')?.addEventListener('click', () => api.openExternal?.(`${siteOrigin}/shop`));
   $('btn-shop-companions')?.addEventListener('click', () => api.openExternal?.(`${siteOrigin}/shop#amazon-curated-pane`));
+  $('shop-quick-search')?.addEventListener('input', (e) => {
+    shopSearchQuery = e.target.value || '';
+    desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
+    renderDesktopShop();
+  });
+  $('btn-shop-search-clear')?.addEventListener('click', () => {
+    shopSearchQuery = '';
+    if ($('shop-quick-search')) $('shop-quick-search').value = '';
+    desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
+    renderDesktopShop();
+    $('shop-quick-search')?.focus();
+  });
+
+  // Live Autocomplete Spotlight on Global Search (Media Catalog + Shop Products)
+  const globalSearchEl = $('global-search');
+  if (globalSearchEl) {
+    attachInputAutocomplete(globalSearchEl, {
+      limit: 10,
+      getOptions: () => {
+        const mediaOpts = (dashboard?.items || []).map((it) => ({
+          value: `media:${it.id}`,
+          label: it.title || '',
+          sub: `${it.subtitle || it.category || ''}${it.duration ? ` · ${it.duration}` : ''}`,
+          badge: String(it.badge || it.mediaType || 'MEDIA').toUpperCase(),
+          kind: 'media',
+          item: it,
+        }));
+        const shopOpts = (desktopShopItems || []).map((p) => {
+          const cents = Number(p.pricing?.basePrice ?? p.priceCents ?? 0);
+          return {
+            value: `shop:${p.slug || p.id}`,
+            label: p.title || '',
+            sub: `${p.category || 'Shop'} · ${cents <= 0 ? 'FREE' : `$${(cents / 100).toFixed(2)}`}`,
+            badge: 'SHOP',
+            kind: 'shop',
+            product: p,
+          };
+        });
+        return [...mediaOpts, ...shopOpts];
+      },
+      onSelect: (opt) => {
+        if (opt.kind === 'media' && opt.item) {
+          if (opt.item.mediaType === 'audio') {
+            playAudioItem(opt.item);
+          } else {
+            openTheater(opt.item);
+          }
+        } else if (opt.kind === 'shop' && opt.product) {
+          shopSearchQuery = opt.product.title || '';
+          if ($('shop-quick-search')) $('shop-quick-search').value = shopSearchQuery;
+          desktopShopFilter = 'all';
+          switchView('shop');
+          renderDesktopShop();
+        }
+      },
+    });
+  }
+
+  // Dedicated Live Autocomplete on Shop & Merch Quick Search
+  const shopSearchEl = $('shop-quick-search');
+  if (shopSearchEl) {
+    attachInputAutocomplete(shopSearchEl, {
+      limit: 10,
+      fillOnSelect: true,
+      getOptions: () =>
+        (desktopShopItems || []).map((p) => {
+          const cents = Number(p.pricing?.basePrice ?? p.priceCents ?? 0);
+          return {
+            value: p.slug || p.id || p.title,
+            label: p.title || '',
+            fillValue: p.title || '',
+            sub: `${p.category || 'Storefront'} · ${(p.tags || []).slice(0, 3).join(', ')}`,
+            badge: cents <= 0 ? 'FREE' : `$${(cents / 100).toFixed(2)}`,
+          };
+        }),
+      onSelect: (opt) => {
+        shopSearchQuery = opt.fillValue || opt.label || '';
+        desktopShopVisible = DESKTOP_SHOP_PAGE_SIZE;
+        renderDesktopShop();
+      },
+    });
+  }
   $('shop-filter-bar')?.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-sfilter]');
     if (!btn) return;
@@ -1281,9 +1374,11 @@ async function boot() {
 
   await loadUnifiedPlayerEngine(syncStatus);
   await initAudioDock();
+  mountSearchableDropdowns({ minOptions: 3, enableLongLists: false });
   initAppUpdaterUi(data.appVersion || '1.2.0');
   renderAll();
   updateSyncBadgeUi();
+  loadDesktopShop(false).catch(() => {});
   await checkConnectivity(false);
 
   // Restore & refresh encrypted Firebase Auth session silently in background
